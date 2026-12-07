@@ -17,6 +17,17 @@ const obs = require('./src/obs');
 
 // PHONEDECK_DATA=<folder> runs a separate profile (own settings, own instance), handy for demos and tests.
 if (process.env.PHONEDECK_DATA) app.setPath('userData', path.resolve(process.env.PHONEDECK_DATA));
+// Start with Windows. Windows only matches the entry when asked with the same args.
+const LOGIN_ARGS = ['--hidden'];
+// The portable exe unpacks to a temp folder on every run, so register the real file instead.
+const loginPath = () => process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+const loginItemOn = () => app.isPackaged && app.getLoginItemSettings({ path: loginPath(), args: LOGIN_ARGS }).openAtLogin;
+function setLoginItem(on) {
+  if (!app.isPackaged) return false; // never register the dev copy (electron.exe)
+  app.setLoginItemSettings({ openAtLogin: !!on, path: loginPath(), args: LOGIN_ARGS });
+  return loginItemOn();
+}
+
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 let win = null;
@@ -53,7 +64,7 @@ function uiState() {
   return {
     config: c, port, version: app.getVersion(), lanIps: lanIps(), devices: live.devices,
     obs: obs.state(), phones: realPhones().map((p) => ({ id: p.id, via: p.local ? 'usb' : 'wifi', ip: p.ip, info: p.info })),
-    loginItem: app.getLoginItemSettings().openAtLogin, mediaDir,
+    loginItem: loginItemOn(), mediaDir,
   };
 }
 function pushUiState() { sendUi('state', uiState()); }
@@ -235,7 +246,7 @@ function registerIpc() {
   });
   ipcMain.handle('token:reset', () => { const c = cfg.get(); cfg.set({ ...c, token: crypto.randomBytes(12).toString('base64url') }, 'ui'); return cfg.get().token; });
   ipcMain.handle('action:test', async (_e, action) => { try { await actions.run(action); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
-  ipcMain.handle('login:set', (_e, on) => { app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] }); return app.getLoginItemSettings().openAtLogin; });
+  ipcMain.handle('login:set', (_e, on) => setLoginItem(on));
   ipcMain.handle('open:external', (_e, url) => shell.openExternal(url));
   ipcMain.handle('capture:prepare', (_e, kind) => { pendingCaptureKind = kind; return true; });
 }
@@ -333,6 +344,8 @@ app.whenReady().then(async () => {
   iconDir = path.join(mediaDir, 'icons');
   fs.mkdirSync(iconDir, { recursive: true });
   cfg.load(data);
+  // Keep Windows' startup entry in step with the setting (e.g. after reinstalling elsewhere).
+  if (cfg.get().app.startWithWindows && !loginItemOn()) setLoginItem(true);
 
   server = createServer({
     routes: [

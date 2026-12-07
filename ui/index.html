@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhoneDeck</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ws:; frame-src 'self'; script-src 'self' blob:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <div id="shell">
+    <aside id="nav">
+      <div class="brand"><div class="brand-logo"><span class="ic" style="--m:url(/lucide/layout-grid.svg)"></span></div><div><b>PhoneDeck</b><small>Stream Deck for your phone</small></div></div>
+      <nav id="navItems"></nav>
+      <div id="navStatus"></div>
+    </aside>
+    <main id="main">
+      <header id="topbar"></header>
+      <section id="stage">
+        <div id="crumbs"></div>
+        <div id="frameWrap">
+          <div id="device"><iframe id="preview" title="Phone preview" src="/?preview=1"></iframe></div>
+        </div>
+        <div id="stageBar"></div>
+      </section>
+      <section id="panel" hidden></section>
+    </main>
+    <aside id="inspector"></aside>
+  </div>
+  <div id="modal" hidden></div>
+  <div id="uiToast" role="status" aria-live="polite"></div>
+  <script src="ui.js"></script>
+</body>
+</html>

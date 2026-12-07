@@ -1,0 +1,62 @@
+{
+  "name": "phonedeck",
+  "productName": "PhoneDeck",
+  "version": "1.0.0",
+  "description": "Turn an old Android phone into a Stream Deck + smart dashboard for your PC",
+  "main": "main.js",
+  "author": "vinitdeep",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "get-adb": "node tools/get-adb.js",
+    "predist": "node tools/get-adb.js --if-missing",
+    "dist": "electron-builder --win portable nsis"
+  },
+  "build": {
+    "appId": "com.vinit.phonedeck",
+    "productName": "PhoneDeck",
+    "files": [
+      "**/*",
+      "!dist/**",
+      "!tools/**",
+      "!docs/**",
+      "!*.md",
+      "!.git*"
+    ],
+    "asarUnpack": [
+      "src/winhelper.ps1",
+      "vendor/**"
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "PhoneDeck-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "PhoneDeck-Portable-${version}.exe"
+    }
+  },
+  "dependencies": {
+    "lucide-static": "^1.88.0",
+    "obs-websocket-js": "^5.0.8",
+    "qrcode": "^1.5.4",
+    "systeminformation": "^5.33.32",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "homepage": "https://github.com/vinitdeep/Own-Controller-Deck",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vinitdeep/Own-Controller-Deck.git"
+  }
+}

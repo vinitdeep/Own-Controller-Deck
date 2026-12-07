@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#070a14">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/p/icon-192.png">
+  <title>PhoneDeck</title>
+  <link rel="stylesheet" href="/p/phone.css">
+</head>
+<body>
+  <div id="app">
+    <div id="wall"></div>
+    <main id="pages"></main>
+    <div id="folder" hidden></div>
+    <nav id="dots" aria-hidden="true"></nav>
+    <div id="hud"></div>
+    <button id="fsPill" hidden></button>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="confirm" hidden></div>
+    <div id="overlay" hidden></div>
+  </div>
+  <video id="keepawake" src="/p/keepawake.mp4" muted playsinline loop style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"></video>
+  <script src="/p/phone.js"></script>
+</body>
+</html>

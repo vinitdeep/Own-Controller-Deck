@@ -1,0 +1,153 @@
+<div align="center">
+
+<img src="assets/icon.png" width="96" alt="PhoneDeck icon">
+
+# PhoneDeck — Own Controller Deck
+
+**Turn an old Android phone into a Stream Deck and a live dashboard for your Windows PC.**
+Big touch buttons for apps, websites, shortcuts, media and OBS, plus pages for now playing, PC hardware, weather, clock, an audio visualizer, and even using the phone as a speaker for your PC.
+
+No app to install on the phone, no account, no cloud. Plug in a USB cable (or scan a QR code) and it just works.
+
+[**⬇ Download for Windows**](https://github.com/vinitdeep/Own-Controller-Deck/releases/latest)
+
+<img src="docs/screenshots/phone-deck-main.png" width="780" alt="The deck on a phone in landscape">
+
+</div>
+
+---
+
+## What it can do
+
+| | |
+|---|---|
+| 🎛️ **Deck buttons** | Open apps, websites, files and folders, press keyboard shortcuts, type text, control media and volume, lock / sleep / shut down, run commands, control OBS. |
+| 🎨 **Make it yours** | Icons (2,000+ built-in), emoji or your own pictures, colors, 6 themes, button shape and size, rows and columns, labels on/off, wallpaper. |
+| 📁 **Folders & pages** | Group buttons into folders, swipe between as many pages as you like. |
+| 🎵 **Now playing** | Song title, artist and cover art from Spotify, YouTube in your browser and other players, with play / pause / skip / volume. |
+| 🖥️ **Hardware monitor** | CPU, GPU (NVIDIA: load, temperature, VRAM), RAM, network speed and free disk space. |
+| ⛅ **Weather** | Current weather, the next hours, and a 7-day forecast for your city. |
+| 📊 **Dashboards** | Ready-made “Gamer” and “Productivity” widget pages, a big clock, and an audio visualizer that dances to whatever your PC plays. |
+| 🔊 **Phone as speaker** | Everything your PC plays can come out of the phone. |
+| 🪞 **Screen mirror** | Watch your PC screen (or one window) on the phone. |
+| 🔁 **Auto-slide** | Pages can rotate by themselves; tap to stop on one. |
+| 🔌 **USB or Wi-Fi** | USB: plug in and the deck opens on the phone by itself. Wi-Fi: scan a QR code. |
+
+## Screenshots
+
+<table>
+<tr>
+<td><img src="docs/screenshots/phone-deck-streaming.png" alt="Streaming buttons"><br><sub>A streaming page with OBS buttons</sub></td>
+<td><img src="docs/screenshots/phone-dashboard.png" alt="Dashboard"><br><sub>Dashboard: clock, hardware, now playing</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/phone-now-playing.png" alt="Now playing"><br><sub>Now playing with controls</sub></td>
+<td><img src="docs/screenshots/phone-hardware.png" alt="Hardware monitor"><br><sub>Hardware monitor</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/phone-weather.png" alt="Weather"><br><sub>Weather</sub></td>
+<td><img src="docs/screenshots/phone-forecast.png" alt="7-day forecast"><br><sub>7-day forecast</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/phone-visualizer.png" alt="Audio visualizer"><br><sub>Audio visualizer</sub></td>
+<td><img src="docs/screenshots/phone-speaker.png" alt="Phone speaker"><br><sub>Use the phone as a PC speaker</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/phone-folder.png" alt="Folder"><br><sub>Folders</sub></td>
+<td><img src="docs/screenshots/phone-clock.png" alt="Clock"><br><sub>Big clock</sub></td>
+</tr>
+</table>
+
+**On the PC** you set everything up in one window, with a live preview of the phone. Click a button to edit it, drag to move it, click **+** to add one.
+
+<img src="docs/screenshots/pc-deck-editor.png" alt="PhoneDeck editor on the PC">
+
+<table>
+<tr>
+<td><img src="docs/screenshots/pc-button-editor.png" alt="Button editor"><br><sub>Pick what a button does, its label, icon and color</sub></td>
+<td><img src="docs/screenshots/pc-look.png" alt="Look settings"><br><sub>Themes, grid size, button shape</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/pc-connect.png" alt="Connect phone"><br><sub>Connect by USB or Wi-Fi QR code</sub></td>
+<td><img src="docs/screenshots/phone-portrait.png" width="200" alt="Portrait"><br><sub>Works upright too</sub></td>
+</tr>
+</table>
+
+## Download and install
+
+1. Go to [**Releases**](https://github.com/vinitdeep/Own-Controller-Deck/releases/latest) and download one of:
+   - **`PhoneDeck-Setup-x.y.z.exe`**: installs PhoneDeck with a Start-menu shortcut (recommended).
+   - **`PhoneDeck-Portable-x.y.z.exe`**: runs straight away, nothing to install.
+2. Run it. Windows may say **“Windows protected your PC”** because the app isn’t code-signed. Click **More info → Run anyway**.
+3. PhoneDeck opens on the PC and sits in the system tray (next to the clock). Closing the window keeps it running in the tray.
+
+**Needs:** Windows 10 or 11 (64-bit). An Android phone with Chrome for USB mode. Any phone or tablet with a modern browser can use Wi-Fi mode.
+
+## Connect your phone
+
+### Option 1: USB cable (recommended: fastest, steadiest, charges the phone)
+
+One-time setup on the phone:
+
+1. Open **Settings → About phone** and tap **Build number** 7 times until it says *“You are now a developer”*.
+   - realme / OPPO: *About phone → Version → Build number*
+   - Samsung: *About phone → Software information → Build number*
+   - Xiaomi / Redmi / POCO: *About phone → MIUI / OS version*
+2. Open **Developer options** (usually *Settings → System*, or *Settings → Additional settings* on realme) and turn on **USB debugging**.
+   Also turn on **Stay awake** there, so the screen stays on while charging.
+3. Plug the phone into the PC. On the phone tap **Allow** and tick **Always allow from this computer**.
+
+That’s it. From now on the deck **opens on the phone by itself** whenever you plug it in.
+In Chrome tap **⋮ → Add to Home screen** to get a full-screen app icon.
+
+> **Phone not showing up?** Use a cable that can copy files (many cheap cables only charge), plug into a port on the back of the PC, and on the phone pull down the notification bar → tap *USB charging* → choose **File transfer**.
+
+### Option 2: Wi-Fi (no cable)
+
+1. On the PC open **Connect phone**.
+2. Scan the QR code with the phone’s camera and open the link. The phone and PC must be on the same Wi-Fi / network.
+3. Tap **⋮ → Add to Home screen** to keep it.
+
+> **Not loading over Wi-Fi?** Allow PhoneDeck through Windows Firewall (Private networks). If you use a VPN like NordVPN, turn on **Allow LAN / local network discovery**.
+
+## Using it
+
+- **Edit buttons:** in the **Deck** tab click a button in the preview. On the right choose what it does (Open app, Website, Shortcut, Media, OBS, System, Type text, Folder, Command…), then the label, icon and color. **Test this button** runs it on the PC.
+- **Add pages:** click **+** next to the page tabs and pick a page (deck, weather, hardware, now playing, visualizer, speaker, screen mirror, clock, dashboards…).
+- **Look:** themes, columns × rows, button shape, icon size, spacing, labels, wallpaper and auto-slide.
+- **OBS Studio:** in OBS open *Tools → WebSocket Server Settings*, tick *Enable*, note the port and password, then fill them in under **Integrations → OBS Studio**. Scene, record, stream and mute buttons then light up with OBS’s live state.
+- **Phone as speaker:** open the *Phone speaker* page and tap **Play PC sound here**. There is a short delay (about a third of a second), fine for music and videos in the background.
+- **Undo:** `Ctrl + Z` / `Ctrl + Y`. `Delete` removes the selected button.
+
+## Privacy and security
+
+- Everything stays on your own PC and network. No account, no cloud, no tracking.
+- Over USB the phone talks to the PC through the cable only.
+- Over Wi-Fi a phone needs the secret key from the QR code. **New access key** in *Connect phone* disconnects every Wi-Fi phone at once.
+- The only internet requests are for weather (Open-Meteo) and the websites you put on your own buttons.
+
+## Build from source
+
+```bash
+git clone https://github.com/vinitdeep/Own-Controller-Deck.git
+cd Own-Controller-Deck
+npm install
+npm run get-adb   # downloads Google's adb into vendor/platform-tools
+npm start         # run it
+npm run dist      # build the installer + portable exe into dist/
+```
+
+**How it works:** an Electron app on the PC runs a small local web server. The phone opens that page in Chrome (over `adb reverse` on USB, or your LAN on Wi-Fi) and talks to the PC over a WebSocket. Windows actions go through one long-running PowerShell helper (keyboard input, volume, now-playing, app icons). System audio is captured for the speaker and the visualizer.
+
+## Credits
+
+- Icons: [Lucide](https://lucide.dev) (ISC license)
+- Weather data: [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0)
+- USB connection: Android Debug Bridge (`adb`) from Google’s Android SDK Platform-Tools (Apache 2.0); its notice file ships with the app
+- Built with [Electron](https://www.electronjs.org), [obs-websocket-js](https://github.com/obs-websocket-community-projects/obs-websocket-js), [systeminformation](https://github.com/sebhildebrandt/systeminformation), [qrcode](https://github.com/soldair/node-qrcode) and [ws](https://github.com/websockets/ws)
+
+“Stream Deck” is a trademark of Elgato / Corsair. PhoneDeck is an independent project and is not affiliated with them.
+
+## License
+
+[MIT](LICENSE) © vinitdeep

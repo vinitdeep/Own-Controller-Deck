@@ -753,7 +753,26 @@
     ['midnight', 'Midnight', ['#0b1020', '#1c2847', '#4f8cff']], ['glass', 'Glass', ['#7c3aed', '#0ea5e9', '#db2777']],
     ['neon', 'Neon', ['#05050a', '#00f0ff', '#ff2bd6']], ['oled', 'Pure black', ['#000000', '#111111', '#f8fafc']],
     ['sunset', 'Sunset', ['#2b1031', '#3b1426', '#fb923c']], ['paper', 'Light', ['#eef2f7', '#ffffff', '#2563eb']],
+    ['cyber', 'Cyberpunk', ['#140a22', '#1a0f2a', '#fcee0a'], 'linear-gradient(135deg,#ff00aa55,#140a22 45%,#00f0ff44)'],
+    ['matrix', 'Matrix', ['#000000', '#001806', '#00ff66'], 'repeating-linear-gradient(0deg,#00ff6612 0 1px,transparent 1px 3px),#000'],
+    ['synth', 'Synthwave', ['#261447', '#3b0f55', '#ff3ea5'], 'linear-gradient(180deg,#0d0221,#3b0f55 70%,#ff3ea5)'],
+    ['tron', 'Tron', ['#01060f', '#021a2e', '#22d3ee'], 'linear-gradient(#22d3ee22 1px,transparent 1px) 0 0/12px 12px,linear-gradient(90deg,#22d3ee22 1px,transparent 1px) 0 0/12px 12px,#01060f'],
+    ['carbon', 'Carbon', ['#131316', '#1f1f24', '#ef4444'], 'repeating-linear-gradient(45deg,#121214 0 4px,#19191c 4px 8px)'],
   ];
+  const WALLPAPERS = [
+    ['synthwave', 'Synthwave'], ['neon-city', 'Neon city'], ['circuit', 'Circuit'], ['hex', 'Hex grid'], ['matrix', 'Digital rain'],
+    ['aurora', 'Aurora'], ['nebula', 'Nebula'], ['mesh', 'Soft glow'], ['mountains', 'Dusk'], ['carbon', 'Carbon'],
+  ];
+  const LIVE_WALLPAPERS = [
+    ['synthwave-drive', 'Synthwave drive'], ['digital-rain', 'Digital rain'], ['warp-stars', 'Warp speed'], ['cyber-tunnel', 'Cyber tunnel'],
+    ['neon-waves', 'Neon waves'], ['aurora-flow', 'Aurora'], ['particles', 'Bokeh'], ['glow-flow', 'Glow flow'],
+  ];
+  const isVideoUrl = (u) => /\.(mp4|webm|m4v|mov)$/i.test(u || '');
+  const WALL_PRESETS = {
+    vivid: { wallOpacity: 1, wallDim: 0.25, wallBlur: 0, tileBack: 0.3 },
+    balanced: { wallOpacity: 1, wallDim: 0.5, wallBlur: 2, tileBack: 0.45 },
+    clear: { wallOpacity: 1, wallDim: 0.62, wallBlur: 6, tileBack: 0.65 },
+  };
   function lookInspector() {
     const L = U.cfg.look, R = U.cfg.rotate;
     const set = (fn, key) => commit((c) => fn(c), key);
@@ -761,7 +780,7 @@
     const root = h('div');
     root.append(h('div', { class: 'ins-head' }, h('div', { class: 'mini-tile', style: { background: 'linear-gradient(135deg,#4f8cff,#8b5cf6)' } }, ic('palette')), h('h2', null, 'Look', h('span', { class: 'kind' }, 'Everything updates live on your phone'))));
     root.append(h('div', { class: 'sect' }, h('div', { class: 'lab' }, 'Theme'), h('div', { class: 'themes' }, ...THEMES.map(([id, name, sw]) => h('button', { class: 'theme' + (L.theme === id ? ' on' : ''), onclick: () => { set((c) => { c.look.theme = id; }); rr(); } },
-      h('div', { class: 'sw', style: { background: id === 'glass' ? 'linear-gradient(135deg,#7c3aed,#0ea5e9)' : sw[0] } }, h('i', { style: { background: sw[1], border: '1px solid rgba(255,255,255,.15)' } }), h('i', { style: { background: sw[2] } }), h('i', { style: { background: sw[1], border: '1px solid rgba(255,255,255,.15)' } }))
+      h('div', { class: 'sw', style: { background: id === 'glass' ? 'linear-gradient(135deg,#7c3aed,#0ea5e9)' : (THEMES.find((t) => t[0] === id)[3] || sw[0]) } }, h('i', { style: { background: sw[1], border: '1px solid rgba(255,255,255,.15)' } }), h('i', { style: { background: sw[2] } }), h('i', { style: { background: sw[1], border: '1px solid rgba(255,255,255,.15)' } }))
       , h('b', null, name))))));
     root.append(h('div', { class: 'sect' }, h('div', { class: 'lab' }, 'Grid', h('span', { style: { textTransform: 'none', letterSpacing: 0, fontWeight: 500 } }, L.columns * L.rows + ' buttons per screen')),
       h('div', { class: 'row2' }, field('Columns', stepper(L.columns, 1, 10, (v) => { set((c) => { c.look.columns = v; }); rr(); })), field('Rows', stepper(L.rows, 1, 8, (v) => { set((c) => { c.look.rows = v; }); rr(); }))),
@@ -771,9 +790,50 @@
       field('Icon size', range(0.6, 1.5, 0.05, L.iconSize || 1, (v) => Math.round(v * 100) + '%', (v) => set((c) => { c.look.iconSize = v; }, 'iconSize'))),
       field('Spacing', range(2, 24, 1, L.gap ?? 10, (v) => v + ' px', (v) => set((c) => { c.look.gap = v; }, 'gap'))),
       toggle(L.showLabels !== false, 'Show button labels', 'Hide them for a cleaner, icon-only look', (v) => { set((c) => { c.look.showLabels = v; }); rr(); })));
-    root.append(h('div', { class: 'sect' }, h('div', { class: 'lab' }, 'Wallpaper'), h('div', { class: 'btns' },
-      h('button', { class: 'btn', onclick: async () => { const url = await pd.pickImage(); if (url) { set((c) => { c.look.wallpaper = url; }); rr(); } } }, ic('image'), L.wallpaper ? 'Change wallpaper' : 'Choose wallpaper'),
-      L.wallpaper ? h('button', { class: 'btn danger', onclick: () => { set((c) => { c.look.wallpaper = ''; }); rr(); } }, ic('x'), 'Remove') : null)));
+    const custom = L.wallpaper && !L.wallpaper.startsWith('/p/wallpapers/');
+    const customVideo = custom && isVideoUrl(L.wallpaper);
+    const pickWall = (url, poster) => { set((c) => { c.look.wallpaper = url; c.look.wallPoster = poster || ''; }); rr(); };
+    // Hovering a moving wallpaper plays it in the thumbnail.
+    const hoverPlay = (btn, src) => {
+      btn.addEventListener('mouseenter', () => { if (btn.querySelector('video')) return; const v = h('video', { src, muted: true, loop: true, playsinline: true }); v.muted = true; btn.prepend(v); v.play().catch(() => {}); });
+      btn.addEventListener('mouseleave', () => { const v = btn.querySelector('video'); if (v && !btn.classList.contains('keep')) v.remove(); });
+      return btn;
+    };
+    const ownTile = h('button', { class: 'wall upload' + (custom ? ' on' : '') + (customVideo ? ' keep' : ''), title: 'Use your own picture or video (MP4, WebM)',
+      style: custom && !customVideo ? { backgroundImage: 'url("' + L.wallpaper + '")' } : null,
+      onclick: async () => {
+        const r = await pd.pickWallpaper();
+        if (!r || !r.url) return;
+        if (r.video && r.mb > 60) toast('That video is ' + r.mb + ' MB. It will work, but a short clip under 30 MB loads faster on the phone.');
+        pickWall(r.url);
+      } },
+      customVideo ? h('video', { src: L.wallpaper + '#t=0.5', muted: true, preload: 'metadata', playsinline: true }) : null,
+      custom ? null : ic('upload'), h('span', null, customVideo ? 'Your video' : custom ? 'Your picture' : 'Picture or video…'));
+    if (customVideo) { ownTile.append(h('i', { class: 'play' }, ic('play'))); hoverPlay(ownTile, L.wallpaper); }
+    const wallSect = h('div', { class: 'sect' }, h('div', { class: 'lab' }, 'Wallpaper'),
+      h('div', { class: 'walls' },
+        h('button', { class: 'wall none' + (!L.wallpaper ? ' on' : ''), title: 'No wallpaper', onclick: () => pickWall('') }, ic('ban'), h('span', null, 'None')),
+        ...WALLPAPERS.map(([id, name]) => { const url = '/p/wallpapers/' + id + '.svg'; return h('button', { class: 'wall' + (L.wallpaper === url ? ' on' : ''), title: name, style: { backgroundImage: 'url("' + url + '")' }, onclick: () => pickWall(url) }, h('span', null, name)); }),
+        ownTile),
+      h('div', { class: 'lab sub' }, 'Animated', h('span', { style: { textTransform: 'none', letterSpacing: 0, fontWeight: 500 } }, 'Moving backgrounds · hover to preview')),
+      h('div', { class: 'walls' },
+        ...LIVE_WALLPAPERS.map(([id, name]) => {
+          const url = '/p/wallpapers/live/' + id + '.mp4', poster = '/p/wallpapers/live/' + id + '.jpg';
+          return hoverPlay(h('button', { class: 'wall live' + (L.wallpaper === url ? ' on' : ''), title: name, style: { backgroundImage: 'url("' + poster + '")' }, onclick: () => pickWall(url, poster) },
+            h('i', { class: 'play' }, ic('play')), h('span', null, name)), url);
+        })));
+    if (L.wallpaper) {
+      wallSect.append(
+        field('Quick look', seg([['vivid', 'Vivid', 'sun'], ['balanced', 'Balanced', 'scale'], ['clear', 'Clear icons', 'eye']],
+          Object.keys(WALL_PRESETS).find((k) => Object.entries(WALL_PRESETS[k]).every(([kk, v]) => (L[kk] ?? -1) === v)) || '',
+          (v) => { set((c) => { Object.assign(c.look, WALL_PRESETS[v]); }); rr(); })),
+        field('Wallpaper visibility', range(0.1, 1, 0.05, L.wallOpacity ?? 1, (v) => Math.round(v * 100) + '%', (v) => set((c) => { c.look.wallOpacity = v; }, 'wallOpacity'))),
+        field('Darkness', range(0, 0.9, 0.05, L.wallDim ?? 0.55, (v) => Math.round(v * 100) + '%', (v) => set((c) => { c.look.wallDim = v; }, 'wallDim'))),
+        field('Blur', range(0, 20, 1, L.wallBlur ?? 0, (v) => v + ' px', (v) => set((c) => { c.look.wallBlur = v; }, 'wallBlur'))),
+        field('Button backing', range(0, 1, 0.05, L.tileBack ?? 0.4, (v) => Math.round(v * 100) + '%', (v) => set((c) => { c.look.tileBack = v; }, 'tileBack'))),
+        h('div', { class: 'help' }, 'More darkness, a little blur and a stronger button backing make icons and labels easiest to see.'));
+    }
+    root.append(wallSect);
     root.append(h('div', { class: 'sect' }, h('div', { class: 'lab' }, 'Auto-slide'),
       toggle(R.enabled, 'Change pages by themselves', 'Tap a widget page on the phone to lock it in place', (v) => { set((c) => { c.rotate.enabled = v; }); rr(); }),
       R.enabled ? [

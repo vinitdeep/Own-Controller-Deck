@@ -22,6 +22,7 @@ function defaults() {
     look: {
       theme: 'midnight', columns: 5, rows: 3, iconSize: 1, shape: 'rounded',
       showLabels: true, gap: 10, portraitSwap: true, clock24: false,
+      wallpaper: '', wallPoster: '', wallOpacity: 1, wallDim: 0.55, wallBlur: 0, tileBack: 0.4,
     },
     rotate: { enabled: false, seconds: 8, transition: 'slide', resumeAfter: 20 },
     pages: [

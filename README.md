@@ -22,7 +22,7 @@ No app to install on the phone, no account, no cloud. Plug in a USB cable (or sc
 | | |
 |---|---|
 | 🎛️ **Deck buttons** | Open apps, websites, files and folders, press keyboard shortcuts, type text, control media and volume, lock / sleep / shut down, run commands, control OBS. |
-| 🎨 **Make it yours** | Icons (2,000+ built-in), emoji or your own pictures, colors, 6 themes, button shape and size, rows and columns, labels on/off, wallpaper. |
+| 🎨 **Make it yours** | Icons (2,000+ built-in), emoji or your own pictures, colors, 11 themes (incl. Cyberpunk, Matrix, Synthwave, Tron), button shape and size, rows and columns, labels on/off. 10 built-in wallpapers, 8 animated (moving) backgrounds, or your own picture or video, with visibility, darkness, blur and button-backing sliders so icons stay easy to see. |
 | 📁 **Folders & pages** | Group buttons into folders, swipe between as many pages as you like. |
 | 🎵 **Now playing** | Song title, artist and cover art from Spotify, YouTube in your browser and other players, with play / pause / skip / volume. |
 | 🖥️ **Hardware monitor** | CPU, GPU (NVIDIA: load, temperature, VRAM), RAM, network speed and free disk space. |
@@ -55,6 +55,12 @@ No app to install on the phone, no account, no cloud. Plug in a USB cable (or sc
 <tr>
 <td><img src="docs/screenshots/phone-folder.png" alt="Folder"><br><sub>Folders</sub></td>
 <td><img src="docs/screenshots/phone-clock.png" alt="Clock"><br><sub>Big clock</sub></td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/phone-themes.png" alt="Themes"><br><sub>Cyberpunk, Matrix, Synthwave and Tron themes</sub></td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/phone-wallpapers.png" alt="Wallpapers"><br><sub>Animated and still wallpapers, dimmed so icons stay clear</sub></td>
 </tr>
 </table>
 
@@ -114,7 +120,7 @@ In Chrome tap **⋮ → Add to Home screen** to get a full-screen app icon.
 
 - **Edit buttons:** in the **Deck** tab click a button in the preview. On the right choose what it does (Open app, Website, Shortcut, Media, OBS, System, Type text, Folder, Command…), then the label, icon and color. **Test this button** runs it on the PC.
 - **Add pages:** click **+** next to the page tabs and pick a page (deck, weather, hardware, now playing, visualizer, speaker, screen mirror, clock, dashboards…).
-- **Look:** themes, columns × rows, button shape, icon size, spacing, labels, wallpaper and auto-slide.
+- **Look:** themes, columns × rows, button shape, icon size, spacing, labels, wallpaper (still, animated or your own video) and auto-slide.
 - **OBS Studio:** in OBS open *Tools → WebSocket Server Settings*, tick *Enable*, note the port and password, then fill them in under **Integrations → OBS Studio**. Scene, record, stream and mute buttons then light up with OBS’s live state.
 - **Phone as speaker:** open the *Phone speaker* page and tap **Play PC sound here**. There is a short delay (about a third of a second), fine for music and videos in the background.
 - **Undo:** `Ctrl + Z` / `Ctrl + Y`. `Delete` removes the selected button.

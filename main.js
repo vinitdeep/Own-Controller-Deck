@@ -208,6 +208,18 @@ async function iconFor(target, isAppId) {
   return '/u/icons/' + name;
 }
 
+const VIDEO_EXT = ['.mp4', '.webm', '.m4v', '.mov'];
+// Copies a video into the media folder (streamed, so big files don't fill memory).
+async function importVideo(file) {
+  const ext = path.extname(file).toLowerCase();
+  const st = fs.statSync(file);
+  const id = crypto.createHash('sha1').update(file + ':' + st.size + ':' + st.mtimeMs).digest('hex').slice(0, 16);
+  const name = id + ext;
+  const dest = path.join(mediaDir, name);
+  if (!fs.existsSync(dest)) await fs.promises.copyFile(file, dest);
+  return { url: '/u/' + name, video: true, mb: Math.round(st.size / 1048576) };
+}
+
 function importImage(file) {
   const ext = path.extname(file).toLowerCase();
   if (!['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.ico'].includes(ext)) throw new Error('Choose an image file');
@@ -236,6 +248,14 @@ function registerIpc() {
     return r.canceled ? null : importImage(r.filePaths[0]);
   });
   ipcMain.handle('image:import', (_e, file) => importImage(file));
+  ipcMain.handle('pick:wallpaper', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a picture or video', properties: ['openFile'], filters: [
+      { name: 'Pictures and videos', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'mp4', 'webm', 'm4v', 'mov'] },
+      { name: 'Videos', extensions: ['mp4', 'webm', 'm4v', 'mov'] }, { name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'] }] });
+    if (r.canceled) return null;
+    const file = r.filePaths[0];
+    return VIDEO_EXT.includes(path.extname(file).toLowerCase()) ? importVideo(file) : { url: importImage(file) };
+  });
   ipcMain.handle('weather:search', (_e, q) => weather.geocode(q));
   ipcMain.handle('qr', (_e, text) => QRCode.toDataURL(text, { margin: 1, width: 360, color: { dark: '#0b1020', light: '#ffffff' } }));
   ipcMain.handle('adb:open', (_e, serial) => adb.openDeck(serial));

@@ -1,7 +1,7 @@
 {
   "name": "phonedeck",
   "productName": "PhoneDeck",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Turn an old Android phone into a Stream Deck + smart dashboard for your PC",
   "main": "main.js",
   "author": "vinitdeep",

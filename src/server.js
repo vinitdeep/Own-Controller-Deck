@@ -8,7 +8,7 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
-  '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.woff2': 'font/woff2',
 };
 
 const isLocal = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -17,14 +17,24 @@ function createServer({ routes, getToken, onMessage, onConnect, onDisconnect }) 
   const clients = new Set();
   let nextId = 1;
 
-  function serveFile(res, file, cache) {
+  function serveFile(req, res, file, cache) {
     fs.stat(file, (err, st) => {
       if (err || !st.isFile()) { res.writeHead(404); res.end('Not found'); return; }
-      res.writeHead(200, {
-        'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-        'Content-Length': st.size,
-        'Cache-Control': cache ? 'public, max-age=86400' : 'no-cache',
-      });
+      const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+      const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': cache ? 'public, max-age=86400' : 'no-cache' };
+      // Byte ranges: video players ask for pieces of the file (needed to stream and loop).
+      const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (m && (m[1] || m[2])) {
+        let start = m[1] ? +m[1] : Math.max(0, st.size - +m[2]);
+        let end = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
+        if (start >= st.size || start > end) { res.writeHead(416, { 'Content-Range': 'bytes */' + st.size }); res.end(); return; }
+        res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+        if (req.method === 'HEAD') { res.end(); return; }
+        fs.createReadStream(file, { start, end }).pipe(res);
+        return;
+      }
+      res.writeHead(200, { ...head, 'Content-Length': st.size });
+      if (req.method === 'HEAD') { res.end(); return; }
       fs.createReadStream(file).pipe(res);
     });
   }
@@ -43,7 +53,7 @@ function createServer({ routes, getToken, onMessage, onConnect, onDisconnect }) 
       const rel = p.slice(r.prefix.length) || 'index.html';
       const file = path.normalize(path.join(r.dir, rel));
       if (!file.startsWith(path.normalize(r.dir))) { res.writeHead(403); res.end(); return; }
-      return serveFile(res, file, r.cache);
+      return serveFile(req, res, file, r.cache);
     }
     res.writeHead(404); res.end('Not found');
   });

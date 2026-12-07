@@ -133,11 +133,30 @@
   function applyLook() {
     const L = look();
     const app = $('#app');
-    app.className = 'theme-' + (L.theme || 'midnight') + ' shape-' + (L.shape || 'rounded') + (L.showLabels === false ? ' nolabels' : '');
+    app.className = 'theme-' + (L.theme || 'midnight') + ' shape-' + (L.shape || 'rounded') + (L.showLabels === false ? ' nolabels' : '') + (L.wallpaper ? ' has-wall' : '');
     app.style.setProperty('--gap', (L.gap ?? 10) + 'px');
+    // Wallpaper: how much of it shows, how dark it is, blur, and the backing behind buttons.
+    app.style.setProperty('--wall-op', String(L.wallOpacity ?? 1));
+    app.style.setProperty('--wall-dim', String(L.wallDim ?? 0.55));
+    app.style.setProperty('--wall-blur', (L.wallBlur ?? 0) + 'px');
+    app.style.setProperty('--tile-back', String(L.tileBack ?? 0.4));
     const wall = $('#wall');
-    if (L.wallpaper) { wall.style.backgroundImage = 'url("' + L.wallpaper + '")'; wall.classList.add('on'); }
-    else wall.classList.remove('on');
+    const isVideo = /\.(mp4|webm|m4v|mov)$/i.test(L.wallpaper || '');
+    let vid = wall.querySelector('video');
+    if (isVideo) {
+      wall.style.backgroundImage = L.wallPoster ? 'url("' + L.wallPoster + '")' : '';
+      if (!vid || vid.getAttribute('src') !== L.wallpaper) {
+        if (vid) vid.remove();
+        vid = h('video', { src: L.wallpaper, muted: true, loop: true, autoplay: true, playsinline: true, preload: 'auto', 'aria-hidden': 'true' });
+        vid.muted = true; vid.defaultMuted = true;
+        wall.append(vid);
+        vid.play().catch(() => {});
+      }
+    } else {
+      if (vid) vid.remove();
+      wall.style.backgroundImage = L.wallpaper ? 'url("' + L.wallpaper + '")' : '';
+    }
+    wall.classList.toggle('on', !!L.wallpaper);
     const meta = document.querySelector('meta[name=theme-color]');
     if (meta) meta.content = L.theme === 'paper' ? '#eef2f7' : '#070a14';
   }
@@ -623,7 +642,11 @@
     const v = $('#keepawake');
     if (v && v.paused) v.play().catch(() => {});
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') requestWake(); });
+  document.addEventListener('visibilitychange', () => {
+    const v = document.querySelector('#wall video');
+    if (document.visibilityState === 'visible') { requestWake(); if (v) v.play().catch(() => {}); }
+    else if (v) v.pause(); // save battery while the screen is off
+  });
   document.addEventListener('pointerdown', () => requestWake(), { once: true });
 
   addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(() => render(S.slides[S.cur] && S.slides[S.cur].key), 150); });

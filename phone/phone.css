@@ -10,6 +10,7 @@
   --card: rgba(255, 255, 255, 0.055);
   --card-border: rgba(255, 255, 255, 0.08);
   --accent: #4f8cff;
+  --back-rgb: 8, 11, 20;
   --live: #22c55e;
   --danger: #ef4444;
   --blur: 0px;
@@ -25,10 +26,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #070a14; col
 body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 
-#app { position: fixed; inset: 0; background: var(--bg); overflow: hidden; }
-#wall { position: absolute; inset: 0; background-size: cover; background-position: center; opacity: 0; transition: opacity .4s; }
-#wall.on { opacity: 1; }
-#wall.on::after { content: ""; position: absolute; inset: 0; background: rgba(5, 8, 16, .55); }
+#app { position: fixed; inset: 0; background: var(--bg); overflow: hidden; font-family: var(--font); }
+#wall { position: absolute; inset: calc(var(--wall-blur, 0px) * -2); background-size: cover; background-position: center; opacity: 0; transition: opacity .4s; filter: blur(var(--wall-blur, 0px)); }
+#wall.on { opacity: var(--wall-op, 1); }
+#wall video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#wall.on::after { content: ""; position: absolute; inset: 0; background: rgba(5, 8, 16, var(--wall-dim, .55)); }
+/* Over a wallpaper, buttons and cards get a frosted backing so icons stay readable. */
+#app.has-wall .tile:not(.colored) { background: rgba(var(--back-rgb), var(--tile-back, .4)); backdrop-filter: blur(calc(var(--tile-back, .4) * 14px)); -webkit-backdrop-filter: blur(calc(var(--tile-back, .4) * 14px)); }
+#app.has-wall .card { background: rgba(var(--back-rgb), calc(var(--tile-back, .4) * .9)); backdrop-filter: blur(calc(var(--tile-back, .4) * 16px)); -webkit-backdrop-filter: blur(calc(var(--tile-back, .4) * 16px)); }
+#app.has-wall .tile .lbl { text-shadow: 0 1px 3px rgba(0, 0, 0, .8); }
 
 /* ---------- pages (horizontal swipe) ---------- */
 #pages {
@@ -369,5 +375,53 @@ body.preview #fsPill { display: none; }
 .theme-paper .np .title, .theme-paper .np .artist { color: #0f172a; }
 .theme-paper .np .ctl button.play { background: #0f172a; color: #fff; }
 .theme-paper input[type=range].sl::-webkit-slider-runnable-track { background: linear-gradient(90deg, #0f172a var(--p, 50%), rgba(15, 23, 42, .15) var(--p, 50%)); }
+
+/* Cyberpunk: neon yellow on deep violet, angular buttons with a corner notch */
+.theme-cyber { --bg: radial-gradient(70% 60% at 100% 0%, rgba(255, 0, 170, .30), transparent 60%), radial-gradient(60% 60% at 0% 100%, rgba(0, 240, 255, .22), transparent 60%), repeating-linear-gradient(0deg, rgba(255, 255, 255, .03) 0 1px, transparent 1px 4px), linear-gradient(160deg, #140a22, #07040d); --tile: rgba(18, 10, 28, .82); --tile-border: rgba(252, 238, 10, .55); --tile-fg: #fcee0a; --accent: #fcee0a; --card: rgba(18, 10, 28, .74); --card-border: rgba(252, 238, 10, .32); --back-rgb: 14, 8, 22; }
+.theme-cyber .tile { box-shadow: 0 0 18px rgba(252, 238, 10, .12); }
+.theme-cyber.shape-rounded .tile, .theme-cyber.shape-square .tile { border-radius: 4px; }
+.theme-cyber .tile::before { inset: 0 0 auto auto; width: 20%; height: 20%; max-width: 26px; max-height: 26px; background: linear-gradient(225deg, var(--accent) 0 50%, transparent 50%); }
+.theme-cyber .tile .lbl { text-transform: uppercase; letter-spacing: .14em; font-weight: 700; }
+.theme-cyber .tile.colored { --accent: var(--c-neon); background: rgba(14, 8, 22, .88); border: 1.5px solid var(--c); color: var(--c-neon); box-shadow: 0 0 16px color-mix(in srgb, var(--c) 40%, transparent), inset 0 0 18px color-mix(in srgb, var(--c) 16%, transparent); }
+.theme-cyber .dash .k, .theme-cyber .card .k { color: #fcee0a; }
+
+/* Matrix: green terminal, scanlines, everything tinted green */
+.theme-matrix { --bg: radial-gradient(80% 70% at 50% 40%, rgba(0, 255, 102, .10), transparent 70%), repeating-linear-gradient(0deg, rgba(0, 255, 102, .045) 0 1px, transparent 1px 3px), #000; --fg: #c8ffd9; --muted: #3fa866; --tile: rgba(0, 18, 6, .86); --tile-border: rgba(0, 255, 102, .42); --tile-fg: #39ff88; --accent: #00ff66; --card: rgba(0, 18, 6, .78); --card-border: rgba(0, 255, 102, .28); --back-rgb: 0, 10, 3; --font: "Cascadia Mono", Consolas, "Roboto Mono", monospace; }
+.theme-matrix .tile { box-shadow: 0 0 12px rgba(0, 255, 102, .16), inset 0 0 14px rgba(0, 255, 102, .06); }
+.theme-matrix .tile::before { display: none; }
+.theme-matrix .tile.colored { background: rgba(0, 18, 6, .9); border-color: rgba(0, 255, 102, .6); color: #39ff88; }
+.theme-matrix .tile .ico img, .theme-matrix .tile .ico .emo { filter: grayscale(1) sepia(1) hue-rotate(70deg) saturate(5) brightness(.95); }
+.theme-matrix .tile .lbl::before { content: "> "; opacity: .55; }
+
+/* Synthwave: purple dusk with a moving neon floor grid */
+.theme-synth { --bg: radial-gradient(60% 45% at 50% 100%, rgba(255, 62, 165, .45), transparent 70%), linear-gradient(180deg, #0d0221 0%, #261447 55%, #3b0f55 100%); --tile: rgba(38, 10, 70, .55); --tile-border: rgba(255, 62, 165, .5); --tile-fg: #ffe8f6; --accent: #ff3ea5; --card: rgba(38, 10, 70, .5); --card-border: rgba(255, 62, 165, .35); --back-rgb: 24, 6, 44; --blur: 6px; }
+#app.theme-synth::before { content: ""; position: absolute; left: -50%; right: -50%; bottom: -10%; height: 60%; pointer-events: none;
+  background-image: linear-gradient(rgba(255, 62, 165, .42) 2px, transparent 2px), linear-gradient(90deg, rgba(255, 62, 165, .42) 2px, transparent 2px); background-size: 64px 64px;
+  transform-origin: 50% 100%; transform: perspective(320px) rotateX(62deg); -webkit-mask-image: linear-gradient(transparent, #000 55%); mask-image: linear-gradient(transparent, #000 55%); animation: synthgrid 2.4s linear infinite; }
+@keyframes synthgrid { from { transform: perspective(320px) rotateX(62deg) translateY(0); } to { transform: perspective(320px) rotateX(62deg) translateY(64px); } }
+.theme-synth .tile { box-shadow: 0 0 18px rgba(255, 62, 165, .25), inset 0 -10px 24px rgba(0, 229, 255, .10); }
+.theme-synth .tile:not(.colored) .ico { color: #7df9ff; filter: drop-shadow(0 0 6px rgba(125, 249, 255, .6)); }
+.theme-synth .tile .lbl { text-shadow: 0 0 8px rgba(255, 62, 165, .85); }
+.theme-synth .tile.colored { background: linear-gradient(160deg, color-mix(in srgb, var(--c) 60%, #2a0845), #1a0533); }
+
+/* Tron: dark blue grid, cyan corner brackets, a slow scan line */
+.theme-tron { --bg: radial-gradient(70% 60% at 50% 0%, rgba(34, 211, 238, .18), transparent 70%), linear-gradient(rgba(34, 211, 238, .07) 1px, transparent 1px) 0 0 / 44px 44px, linear-gradient(90deg, rgba(34, 211, 238, .07) 1px, transparent 1px) 0 0 / 44px 44px, #01060f; --tile: rgba(2, 14, 28, .72); --tile-border: rgba(34, 211, 238, .26); --tile-fg: #cffafe; --accent: #22d3ee; --card: rgba(2, 14, 28, .66); --card-border: rgba(34, 211, 238, .25); --back-rgb: 1, 10, 20; }
+#app.theme-tron::before { content: ""; position: absolute; left: 0; right: 0; top: -30%; height: 30%; pointer-events: none; background: linear-gradient(transparent, rgba(34, 211, 238, .09), transparent); animation: tronscan 7s linear infinite; }
+@keyframes tronscan { to { transform: translateY(440%); } }
+.theme-tron.shape-rounded .tile { border-radius: 12px; }
+.theme-tron .tile { box-shadow: inset 0 0 16px rgba(34, 211, 238, .10); }
+.theme-tron .tile::before { inset: 5px; border-radius: 0; --b: var(--accent);
+  background: linear-gradient(var(--b), var(--b)) 0 0 / 14px 2px, linear-gradient(var(--b), var(--b)) 0 0 / 2px 14px, linear-gradient(var(--b), var(--b)) 100% 0 / 14px 2px, linear-gradient(var(--b), var(--b)) 100% 0 / 2px 14px,
+    linear-gradient(var(--b), var(--b)) 0 100% / 14px 2px, linear-gradient(var(--b), var(--b)) 0 100% / 2px 14px, linear-gradient(var(--b), var(--b)) 100% 100% / 14px 2px, linear-gradient(var(--b), var(--b)) 100% 100% / 2px 14px; background-repeat: no-repeat; opacity: .9; }
+.theme-tron .tile .ico { filter: drop-shadow(0 0 6px rgba(34, 211, 238, .65)); }
+.theme-tron .tile.colored { --accent: var(--c-neon); background: rgba(2, 14, 28, .82); border-color: color-mix(in srgb, var(--c) 55%, transparent); color: var(--c-neon); }
+.theme-tron .tile.colored .ico { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--c) 70%, transparent)); }
+
+/* Carbon: gamer black with a red edge */
+.theme-carbon { --bg: radial-gradient(70% 60% at 100% 0%, rgba(239, 68, 68, .18), transparent 60%), repeating-linear-gradient(45deg, #121214 0 6px, #17171a 6px 12px); --tile: linear-gradient(160deg, #1f1f24, #131316); --tile-border: rgba(255, 255, 255, .07); --accent: #ef4444; --card: rgba(24, 24, 28, .92); --card-border: rgba(255, 255, 255, .07); --back-rgb: 14, 14, 16; }
+.theme-carbon .tile { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), inset 0 -3px 0 rgba(239, 68, 68, .7), 0 8px 18px rgba(0, 0, 0, .5); }
+.theme-carbon .tile.colored { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), inset 0 -3px 0 rgba(0, 0, 0, .35), 0 8px 18px rgba(0, 0, 0, .5); }
+
+.theme-paper { --back-rgb: 255, 255, 255; }
 
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

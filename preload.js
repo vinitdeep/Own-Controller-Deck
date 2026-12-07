@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('pd', {
   fileIcon: invoke('file:icon'),
   pickFile: invoke('pick:file'),
   pickImage: invoke('pick:image'),
+  pickWallpaper: invoke('pick:wallpaper'),
   importImage: invoke('image:import'),
   searchCity: invoke('weather:search'),
   qr: invoke('qr'),

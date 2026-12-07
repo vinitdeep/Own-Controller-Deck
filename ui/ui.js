@@ -696,6 +696,9 @@
         break;
       case 'dashboard':
         opt.append(field('Preset', seg([['gamer', 'Gamer', 'gamepad-2'], ['productivity', 'Productivity', 'briefcase']], p.preset || 'gamer', (v) => { edit((x) => { x.preset = v; }); rr(); })));
+        opt.append(toggle(!!p.clockWeather, 'Show my city’s weather on the clock', U.cfg.weather.city ? 'City: ' + U.cfg.weather.city : 'Set your city in Integrations first', (v) => { edit((x) => { x.clockWeather = v; }); rr(); }));
+        opt.append(zonesEditor(p, edit, rr));
+        opt.append(h('div', { class: 'help' }, 'Up to 3 extra time zones show under the clock.'));
         break;
     }
     root.append(opt);
@@ -937,6 +940,7 @@
       const p = { id: uid(), type, name: extra.name || T.name, ...extra };
       if (type === 'deck') p.buttons = [];
       if (type === 'clock') { p.style = 'digital'; p.seconds = true; p.zones = []; }
+      if (type === 'dashboard') { p.zones = [{ label: 'New York', tz: 'America/New_York' }]; p.clockWeather = (extra.preset || 'gamer') === 'gamer'; }
       commit((c) => { c.pages.push(p); });
       close();
       U.pageId = p.id; U.selId = null; U.folderId = null;

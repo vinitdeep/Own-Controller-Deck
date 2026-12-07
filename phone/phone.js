@@ -1094,7 +1094,20 @@
       const draw = () => {
         const d = S.hw, W = S.weather, n = S.np, now = new Date(), p = timeParts(now);
         const meter = (v, c) => h('div', { class: 'meter' }, h('i', { style: { width: clamp(v || 0, 0, 100) + '%', background: c || 'var(--accent)' } }));
-        const clockC = h('div', { class: 'card clockc', style: { gridArea: 'clock' } }, h('div', { class: 'k' }, ic('clock'), dateLine(now)), h('div', { class: 'v num' }, p.h + ':' + p.m, p.ampm ? h('small', null, p.ampm) : null));
+        // Clock card: date + city weather on top, big time, then extra time zones (e.g. US time).
+        const wxChip = page.clockWeather && W && W.current
+          ? h('div', { class: 'wxchip' }, wxIcon(W.current.code, W.current.isDay, 'min(7vh,28px)'), h('b', { class: 'num' }, deg(W.current.temp)), h('span', null, W.city || ''))
+          : null;
+        const today = now.toDateString();
+        const zones = (page.zones || []).slice(0, 3).map((z) => {
+          let day = '';
+          try { const there = new Date(now.toLocaleString('en-US', { timeZone: z.tz })); if (there.toDateString() !== today) day = DAYS[there.getDay()].slice(0, 3); } catch {}
+          return h('div', { class: 'z' }, h('span', null, ic('globe'), z.label || z.tz), h('b', { class: 'num' }, zoneTime(z.tz), day ? h('small', null, ' ' + day) : null));
+        });
+        const clockC = h('div', { class: 'card clockc' + (zones.length ? ' zoned' : ''), style: { gridArea: 'clock' } },
+          h('div', { class: 'chead' }, h('div', { class: 'k' }, ic('clock'), dateLine(now)), wxChip),
+          h('div', { class: 'v num' }, p.h + ':' + p.m, p.ampm ? h('small', null, p.ampm) : null),
+          zones.length ? h('div', { class: 'czones' }, ...zones) : null);
         const cpuC = h('div', { class: 'card', style: { gridArea: 'cpu' } }, h('div', { class: 'k' }, ic('cpu'), 'CPU'), h('div', { class: 'v num' }, d ? d.cpu.load : '--', h('small', null, '%')), meter(d && d.cpu.load));
         const g = d && d.gpu;
         const gpuC = h('div', { class: 'card', style: { gridArea: 'gpu' } }, h('div', { class: 'k' }, ic('gpu'), 'GPU'), h('div', { class: 'v num' }, g ? g.load : '--', h('small', null, '%')), meter(g && g.load));

@@ -315,6 +315,17 @@ input[type=range].sl::-webkit-slider-thumb { -webkit-appearance: none; width: 20
 .dash .v { font-size: min(11vh, 6vw); font-weight: 700; line-height: 1; }
 .dash .v small { font-size: .4em; color: var(--muted); font-weight: 500; margin-left: 3px; }
 .dash .clockc .v { font-size: min(18vh, 10vw); font-weight: 300; }
+.dash .chead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+.dash .wxchip { display: flex; align-items: center; gap: 7px; flex: none; padding: 5px 11px 5px 7px; border-radius: 999px; background: rgba(255, 255, 255, .06); border: 1px solid var(--card-border); }
+.dash .wxchip b { font-size: min(5.2vh, 20px); font-weight: 700; }
+.dash .wxchip span { font-size: 11px; color: var(--muted); max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash .czones { display: flex; gap: 8px; min-width: 0; flex-wrap: wrap; max-height: 2.2em; overflow: hidden; }
+.dash .czones .z { display: flex; align-items: center; gap: 8px; padding: 4px 11px; border-radius: 999px; background: rgba(255, 255, 255, .05); border: 1px solid var(--card-border); white-space: nowrap; }
+.dash .czones .z span { display: flex; align-items: center; gap: 5px; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); font-weight: 700; }
+.dash .czones .z span .ic { width: 11px; height: 11px; }
+.dash .czones .z b { font-size: min(4.6vh, 17px); font-weight: 600; }
+.dash .czones .z b small { font-size: .7em; color: var(--muted); font-weight: 500; }
+.dash .clockc.zoned .v { font-size: min(16vh, 9vw); }
 .dash .mini-np { flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; }
 .dash .mini-np .art { height: 100%; max-height: 90px; aspect-ratio: 1; border-radius: 10px; background: rgba(255, 255, 255, .06) center / cover; flex: none; }
 .dash .mini-np .tt { min-width: 0; }

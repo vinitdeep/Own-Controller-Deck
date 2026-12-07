@@ -74,6 +74,12 @@ function load(dir) {
   try {
     config = merge(defaults(), JSON.parse(fs.readFileSync(file, 'utf8')));
     if (config.port === 8787) config.port = 7341; // 8787 clashes with the Worship Tape relay
+    // 1.0.2: dashboard clocks show a second time zone and the city weather.
+    for (const p of config.pages || []) {
+      if (p.type !== 'dashboard') continue;
+      if (p.zones === undefined) p.zones = [{ label: 'New York', tz: 'America/New_York' }];
+      if (p.clockWeather === undefined) p.clockWeather = (p.preset || 'gamer') === 'gamer';
+    }
   } catch {
     config = defaults();
     saveNow();

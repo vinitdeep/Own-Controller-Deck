@@ -57,6 +57,7 @@ function defaults() {
     app: { startWithWindows: false, startMinimized: false, closeToTray: true },
     speaker: { latency: 0.12 },
     mirror: { sourceId: '', fps: 15, quality: 0.7, maxWidth: 1280 },
+    scenes: [],
   };
 }
 

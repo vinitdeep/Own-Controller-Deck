@@ -17,6 +17,7 @@
     slides: [], cur: 0, locked: false, lastTouch: 0, lastSwitch: Date.now(),
     ws: null, connected: false, authFailed: false, reqId: 1,
     selected: null, folder: null, testMode: false,
+    toggles: {}, scenes: {}, fg: null, autoBack: null,
     cpuHist: [], gpuHist: [], netHist: [],
     speakerOn: !PREVIEW && localStorage.getItem('pd_speaker') === '1',
   };
@@ -94,6 +95,10 @@
         case 'result': onResult(m); break;
         case 'server': S.server = m.data; break;
         case 'pc': m.state === 'off' ? pcAsleep(true) : pcAsleep(false); break;
+        case 'toggles': { const before = S.toggles; S.toggles = m.data || {}; for (const id of new Set([...Object.keys(before), ...Object.keys(S.toggles)])) if (!!before[id] !== !!S.toggles[id]) redrawTile(id); break; }
+        case 'scenes': S.scenes = m.data || {}; refreshStates(); break;
+        case 'fg': onForeground(m.exe); break;
+        case 'stopsounds': stopPhoneSounds(); break;
       }
     };
     ws.onclose = () => {
@@ -265,7 +270,18 @@
     });
   }
 
-  function tileFor(b) {
+  // A toggle button shows its second look (label, icon, colour) while it is on.
+  function looksOf(b) {
+    if (!b.toggle || !S.toggles[b.id]) return b;
+    const t = b.toggle;
+    return { ...b, label: t.label || b.label, icon: t.icon && t.icon.value ? t.icon : b.icon, color: t.color || b.color };
+  }
+  function redrawTile(id) {
+    document.querySelectorAll('.tile[data-id="' + id + '"]').forEach((old) => { const b = old._btn; if (b) old.replaceWith(tileFor(b)); });
+    refreshStates();
+  }
+  function tileFor(b0) {
+    const b = looksOf(b0);
     const t = h('button', { class: 'tile', 'data-id': b.id, 'aria-label': b.label || 'Button' });
     const rgb = hexToRgb(b.color);
     if (rgb) {
@@ -285,8 +301,11 @@
     if (!box.childNodes.length && b.label) t.querySelector('.lbl').style.cssText = 'white-space:normal;font-size:calc(var(--lbl) * 1.25)';
     t.append(h('span', { class: 'state-dot' }));
     if (b.action && b.action.type === 'folder') { t.classList.add('folder'); t.append(h('span', { class: 'badge' }, ic('chevrons-right'))); }
+    if (b.action && LIVE_TILES[b.action.type]) { t.classList.add('livetile'); t.append(h('span', { class: 'val', 'data-live': b.id })); }
+    if (b0.toggle && S.toggles[b0.id]) t.classList.add('toggled');
     if (PREVIEW && S.selected === b.id) t.classList.add('selected');
-    t._btn = b;
+    t._btn = b0;
+    if (b.action && LIVE_TILES[b.action.type]) setTimeout(() => updateLive(t), 0);
     return t;
   }
 
@@ -357,11 +376,24 @@
     press = { t, x: e.clientX, y: e.clientY };
     t.classList.add('pressed');
     if (!PREVIEW && navigator.vibrate) navigator.vibrate(12);
+    // Press and hold: its own action (or "reset" on timer / stopwatch / counter tiles).
+    const b = t._btn;
+    if (b && (!PREVIEW || S.testMode) && (b.hold || (b.action && LIVE_TILES[b.action.type]))) {
+      const p = press;
+      p.holdT = setTimeout(() => {
+        if (press !== p) return;
+        p.held = true;
+        t.classList.remove('pressed');
+        if (navigator.vibrate) navigator.vibrate([10, 30, 30]);
+        trigger(t, 'hold');
+      }, HOLD_MS);
+    }
   }, { passive: true });
+  const HOLD_MS = 550;
   document.addEventListener('pointermove', (e) => {
-    if (press && press.t && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) { press.t.classList.remove('pressed'); press = null; }
+    if (press && press.t && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) { clearTimeout(press.holdT); press.t.classList.remove('pressed'); press = null; }
   }, { passive: true });
-  document.addEventListener('pointercancel', () => { if (press && press.t) press.t.classList.remove('pressed'); press = null; });
+  document.addEventListener('pointercancel', () => { if (press && press.t) { clearTimeout(press.holdT); press.t.classList.remove('pressed'); } press = null; });
   document.addEventListener('pointerup', (e) => {
     if (!press) return;
     const p = press; press = null;
@@ -378,11 +410,32 @@
       return;
     }
     p.t.classList.remove('pressed');
-    if (p.t.contains(document.elementFromPoint(e.clientX, e.clientY)) || e.pointerType !== 'touch') trigger(p.t);
+    clearTimeout(p.holdT);
+    if (p.held) return;
+    if (!(p.t.contains(document.elementFromPoint(e.clientX, e.clientY)) || e.pointerType !== 'touch')) return;
+    // Double press: wait a moment for a second tap before running the normal tap.
+    const b = p.t._btn;
+    if (b && b.double && (!PREVIEW || S.testMode)) {
+      if (pendingTap && pendingTap.t._btn === b) { clearTimeout(pendingTap.timer); pendingTap = null; trigger(p.t, 'double'); return; }
+      if (pendingTap) { clearTimeout(pendingTap.timer); trigger(pendingTap.t); }
+      const pt = { t: p.t };
+      pt.timer = setTimeout(() => { if (pendingTap === pt) { pendingTap = null; trigger(pt.t); } }, DOUBLE_MS);
+      pendingTap = pt;
+      return;
+    }
+    trigger(p.t);
   });
+  let pendingTap = null;
+  const DOUBLE_MS = 280;
 
   const CONFIRM = { shutdown: 'Shut down your PC?', restart: 'Restart your PC?', signout: 'Sign out of Windows?', sleep: 'Put your PC to sleep?' };
-  function trigger(t) {
+  function actionFor(b, which) {
+    if (which === 'hold') return b.hold || null;
+    if (which === 'double') return b.double || null;
+    if (b.toggle && S.toggles[b.id] && b.toggle.action) return b.toggle.action;
+    return b.action || null;
+  }
+  function trigger(t, which = 'tap') {
     const b = t._btn;
     if (t.classList.contains('back')) { closeFolder(); return; }
     if (!b) return;
@@ -391,23 +444,42 @@
       if (b.action && b.action.type === 'folder' && t.classList.contains('selected')) openFolder(b.id);
       return;
     }
-    const a = b.action || {};
-    if (a.type === 'folder') { openFolder(b.id); return; }
+    const a = actionFor(b, which);
+    // Timer / stopwatch / counter tiles: hold = reset unless the button has its own hold action.
+    if (!a && which === 'hold' && b.action && LIVE_TILES[b.action.type]) { liveReset(b); updateLive(t); return; }
+    if (!a) return;
+    if (runLocal(t, b, a, which)) return;
+    if (a.type === 'system' && CONFIRM[a.cmd]) { confirmBox(CONFIRM[a.cmd], b.label || 'Confirm', () => fire(t, b, which)); return; }
+    fire(t, b, which);
+  }
+  // Actions the phone does by itself. Returns true when handled.
+  function runLocal(t, b, a, which) {
+    const flip = () => { if (which === 'tap' && b.toggle) send({ t: 'toggle', id: b.id, on: !S.toggles[b.id] }); };
+    if (a.type === 'folder') { if (b.action === a) openFolder(b.id); else toast('Folders open from a normal tap', true); return true; }
     if (a.type === 'page') {
-      const i = S.slides.findIndex((s) => s.page.id === a.pageId);
-      if (i >= 0) { closeFolder(); goTo(i); } else toast('That page no longer exists', true);
-      return;
+      let i;
+      if (a.pageId === '__next' || a.pageId === '__prev') {
+        const d = a.pageId === '__next' ? 1 : -1;
+        const curPage = S.slides[S.cur] && S.slides[S.cur].page.id;
+        // jump page by page (a page with several screens counts once)
+        i = S.cur;
+        for (let k = 0; k < S.slides.length; k++) { i = (i + d + S.slides.length) % S.slides.length; if (S.slides[i].page.id !== curPage) break; }
+        if (d < 0) { const pid = S.slides[i].page.id; while (i > 0 && S.slides[i - 1].page.id === pid) i--; }
+      } else i = S.slides.findIndex((s) => s.page.id === a.pageId);
+      if (i >= 0) { closeFolder(); S.autoBack = null; goTo(i); } else toast('That page no longer exists', true);
+      flip(); return true;
     }
-    if (a.type === 'system' && CONFIRM[a.cmd]) { confirmBox(CONFIRM[a.cmd], b.label || 'Confirm', () => fire(t, b)); return; }
-    fire(t, b);
+    if (LIVE_TILES[a.type]) { liveTap(b, a); updateLive(t); flip(); return true; }
+    if (a.type === 'sound' && a.on === 'phone') { playPhoneSound(a); flip(); return true; }
+    return false;
   }
 
   const inflight = new Map();
-  function fire(t, b) {
+  function fire(t, b, which = 'tap') {
     const req = S.reqId++;
     const busyT = setTimeout(() => t.classList.add('busy'), 300);
     inflight.set(req, { t, busyT });
-    send({ t: 'press', id: b.id, req });
+    send({ t: 'press', id: b.id, req, which });
     if (!S.connected) { clearTimeout(busyT); toast('Not connected to the PC', true, 'wifi-off'); }
   }
   function onResult(m) {
@@ -418,7 +490,7 @@
     const t = f.t;
     t.classList.remove('busy', 'ok', 'err');
     void t.offsetWidth;
-    if (m.ok) t.classList.add('ok');
+    if (m.ok) { t.classList.add('ok'); if (m.note) toast(m.note, false, 'check'); }
     else { t.classList.add('err'); toast(m.error || 'That didn\'t work', true); if (navigator.vibrate) navigator.vibrate([20, 40, 20]); }
     setTimeout(() => t.classList.remove('ok', 'err'), 700);
   }
@@ -448,14 +520,133 @@
       }
     }
     if (a.type === 'media' && a.cmd === 'mute') return { on: !!(S.vol && S.vol.muted), live: true };
+    if (a.type === 'media' && a.cmd === 'micmute') return { on: !!(S.vol && S.vol.mic), live: true };
+    if (a.type === 'scene') { const sc = S.scenes[a.sceneId] || {}; return { on: !!sc.active, running: !!sc.running }; }
+    if (a.type === 'stopwatch' || a.type === 'timer') { const v = liveGet(a.type)[a._id]; return { on: !!(v && v.running) }; }
     return null;
   }
   function refreshStates() {
     document.querySelectorAll('.tile').forEach((t) => {
-      const st = t._btn && stateOf(t._btn.action);
+      const b = t._btn;
+      const a = b && b.action ? (LIVE_TILES[b.action.type] ? { ...b.action, _id: b.id } : actionFor(b, 'tap')) : null;
+      const st = b && stateOf(a);
       t.classList.toggle('active', !!(st && st.on));
       t.classList.toggle('live', !!(st && st.on && st.live));
+      t.classList.toggle('running', !!(st && st.running));
     });
+  }
+
+  // ---------- timer / stopwatch / counter tiles (they run on the phone) ----------
+  const LIVE_TILES = { counter: 1, stopwatch: 1, timer: 1 };
+  const liveStore = {};
+  function liveGet(kind) {
+    if (!liveStore[kind]) { try { liveStore[kind] = JSON.parse(localStorage.getItem('pd_' + kind) || '{}'); } catch { liveStore[kind] = {}; } }
+    return liveStore[kind];
+  }
+  function liveSave(kind) { try { localStorage.setItem('pd_' + kind, JSON.stringify(liveStore[kind] || {})); } catch {} }
+  const fmtDur = (ms, tenths) => {
+    ms = Math.max(0, ms);
+    const t = Math.floor(ms / 1000), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = t % 60;
+    const base = (hh ? hh + ':' + String(mm).padStart(2, '0') : String(mm)) + ':' + String(ss).padStart(2, '0');
+    return tenths && !hh ? base + '.' + Math.floor((ms % 1000) / 100) : base;
+  };
+  function timerTotal(a) { return Math.max(1, Number(a.seconds) || 300) * 1000; }
+  function liveText(b) {
+    const a = b.action, id = b.id;
+    if (a.type === 'counter') { const v = liveGet('counter')[id]; return String(v == null ? Number(a.start) || 0 : v); }
+    if (a.type === 'stopwatch') { const v = liveGet('stopwatch')[id] || {}; return fmtDur((v.acc || 0) + (v.running ? Date.now() - v.since : 0), true); }
+    if (a.type === 'timer') {
+      const v = liveGet('timer')[id];
+      if (!v) return fmtDur(timerTotal(a));
+      const left = v.running ? v.end - Date.now() : v.left;
+      return left <= 0 ? 'Done' : fmtDur(left + 999);
+    }
+    return '';
+  }
+  function liveTap(b, a) {
+    const id = b.id;
+    if (a.type === 'counter') {
+      const st = liveGet('counter');
+      st[id] = (st[id] == null ? Number(a.start) || 0 : st[id]) + (Number(a.step) || 1);
+      liveSave('counter');
+    } else if (a.type === 'stopwatch') {
+      const st = liveGet('stopwatch'); const v = st[id] || (st[id] = { acc: 0, running: false });
+      if (v.running) { v.acc += Date.now() - v.since; v.running = false; } else { v.since = Date.now(); v.running = true; }
+      liveSave('stopwatch');
+    } else if (a.type === 'timer') {
+      const st = liveGet('timer'); let v = st[id];
+      if (!v || (!v.running && v.left <= 0)) v = st[id] = { left: timerTotal(a), running: false };
+      if (v.running) { v.left = v.end - Date.now(); v.running = false; } else { v.end = Date.now() + v.left; v.running = true; v.rang = false; }
+      liveSave('timer');
+    }
+    refreshStates();
+  }
+  function liveReset(b) {
+    const k = b.action.type; const st = liveGet(k);
+    delete st[b.id]; liveSave(k);
+    toast((b.label || 'Tile') + ' reset', false, 'rotate-ccw');
+    refreshStates();
+  }
+  function updateLive(t) {
+    const b = t && t._btn;
+    if (!b || !b.action || !LIVE_TILES[b.action.type]) return;
+    const v = t.querySelector('.val');
+    if (v) { const txt = liveText(b); if (v.textContent !== txt) v.textContent = txt; }
+    if (b.action.type === 'timer') {
+      const st = liveGet('timer')[b.id];
+      const done = st && st.running && st.end <= Date.now();
+      if (done && !st.rang) { st.rang = true; st.running = false; st.left = 0; liveSave('timer'); timerAlarm(b); refreshStates(); }
+      t.classList.toggle('done', !!(st && !st.running && st.left <= 0));
+    }
+  }
+  setInterval(() => { document.querySelectorAll('.tile.livetile').forEach(updateLive); }, 200);
+  function timerAlarm(b) {
+    toast((b.label || 'Timer') + ': time is up', false, 'alarm-clock');
+    if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 600]);
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.35, 0.7].forEach((at) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = 880; o.connect(g); g.connect(ctx.destination);
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + at);
+        g.gain.exponentialRampToValueAtTime(0.4, ctx.currentTime + at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.28);
+        o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + 0.3);
+      });
+      setTimeout(() => ctx.close(), 1500);
+    } catch {}
+  }
+
+  // ---------- soundboard on the phone ----------
+  const phoneSounds = new Set();
+  function playPhoneSound(a) {
+    const el = new Audio(a.file);
+    el.volume = Math.max(0, Math.min(1, a.volume == null ? 1 : Number(a.volume)));
+    phoneSounds.add(el);
+    el.onended = el.onerror = () => phoneSounds.delete(el);
+    el.play().catch(() => { phoneSounds.delete(el); toast('Tap once more to allow sound', true); });
+  }
+  function stopPhoneSounds() { for (const el of phoneSounds) { el.pause(); el.src = ''; } phoneSounds.clear(); }
+
+  // ---------- smart pages: follow the program in front on the PC ----------
+  function onForeground(exe) {
+    S.fg = exe;
+    if (PREVIEW || !S.config || !exe) return;
+    const want = S.config.pages.find((p) => (p.autoApps || []).some((x) => String(x).toLowerCase() === exe));
+    const cur = S.slides[S.cur];
+    if (want) {
+      if (cur && cur.page.id === want.id) return;
+      const i = S.slides.findIndex((s) => s.page.id === want.id);
+      if (i < 0) return;
+      if (!S.autoBack && cur) S.autoBack = cur.key;
+      closeFolder();
+      goTo(i);
+      toast(want.name || 'Page', false, 'app-window');
+    } else if (S.autoBack) {
+      const i = S.slides.findIndex((s) => s.key === S.autoBack);
+      S.autoBack = null;
+      if (i >= 0 && cur && (cur.page.autoApps || []).length) { closeFolder(); goTo(i); }
+    }
   }
 
   // ---------- folders ----------

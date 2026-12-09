@@ -22,6 +22,15 @@ contextBridge.exposeInMainWorld('pd', {
   setLogin: invoke('login:set'),
   openExternal: invoke('open:external'),
   capturePrepare: invoke('capture:prepare'),
+  runScene: invoke('scene:run'),
+  scenesState: invoke('scenes:state'),
+  browsers: invoke('browsers'),
+  monitors: invoke('monitors'),
+  audioDevices: invoke('audio:devices'),
+  runningApps: invoke('windows:apps'),
+  pickSound: invoke('pick:sound'),
+  exportSetup: invoke('setup:export'),
+  importSetup: invoke('setup:import'),
   pathForFile: (file) => webUtils.getPathForFile(file),
   on: (channel, cb) => {
     const fn = (_e, data) => cb(data);

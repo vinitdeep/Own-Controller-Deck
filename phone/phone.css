@@ -101,6 +101,13 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .tile.active.live { box-shadow: 0 0 0 3px var(--danger), 0 0 24px rgba(239, 68, 68, .6); animation: livepulse 1.6s ease-in-out infinite; }
 @keyframes livepulse { 50% { box-shadow: 0 0 0 3px var(--danger), 0 0 6px rgba(239, 68, 68, .25); } }
 .tile.active .state-dot { display: block; }
+/* scene starting: a ring that sweeps around the tile */
+.tile.running { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 70%, transparent); }
+.tile.running::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .22), transparent); animation: sweep 1s linear infinite; }
+/* timer / stopwatch / counter: big live number */
+.tile.livetile .val { font-weight: 800; font-variant-numeric: tabular-nums; font-size: calc(var(--icon) * .62); line-height: 1; letter-spacing: -.01em; pointer-events: none; }
+.tile.livetile .ico { width: calc(var(--icon) * .55); height: calc(var(--icon) * .55); }
+.tile.livetile.done { animation: livepulse 1s ease-in-out infinite; box-shadow: 0 0 0 3px var(--danger); }
 .state-dot { display: none; position: absolute; top: 8%; left: 8%; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 8px var(--danger); }
 
 /* ---------- icons (lucide via CSS mask) ---------- */

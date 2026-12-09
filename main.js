@@ -14,6 +14,7 @@ const hardware = require('./src/hardware');
 const weather = require('./src/weather');
 const adb = require('./src/adb');
 const obs = require('./src/obs');
+const scenes = require('./src/scenes');
 
 // PHONEDECK_DATA=<folder> runs a separate profile (own settings, own instance), handy for demos and tests.
 if (process.env.PHONEDECK_DATA) app.setPath('userData', path.resolve(process.env.PHONEDECK_DATA));
@@ -40,7 +41,7 @@ let mediaDir = null;
 let iconDir = null;
 
 // ---------- live state shared with phones ----------
-const live = { hw: null, weather: null, np: null, npThumb: null, obs: null, vol: null, devices: [] };
+const live = { hw: null, weather: null, np: null, npThumb: null, obs: null, vol: null, devices: [], scenes: {}, toggles: {}, fg: null };
 
 const phones = () => [...server.clients].filter((c) => c.authed && (c.role === 'phone' || c.role === 'preview'));
 const realPhones = () => [...server.clients].filter((c) => c.authed && c.role === 'phone');
@@ -64,7 +65,8 @@ function uiState() {
   return {
     config: c, port, version: app.getVersion(), lanIps: lanIps(), devices: live.devices,
     obs: obs.state(), phones: realPhones().map((p) => ({ id: p.id, via: p.local ? 'usb' : 'wifi', ip: p.ip, info: p.info })),
-    loginItem: loginItemOn(), mediaDir,
+    loginItem: loginItemOn(), mediaDir, home: os.homedir(),
+    projectsDir: ['Projects', 'source/repos', 'Documents/GitHub', 'code', 'dev'].map((d) => path.join(os.homedir(), d)).find((d) => fs.existsSync(d)) || os.homedir(),
   };
 }
 function pushUiState() { sendUi('state', uiState()); }
@@ -104,11 +106,37 @@ function updatePollers() {
     };
     tick();
     npTimer = setInterval(tick, 1000);
-    const vtick = async () => { try { setVol(await helper.getVolume()); } catch {} };
+    const vtick = () => refreshVol();
     vtick();
     volTimer = setInterval(vtick, 3000);
   }
   if (!any && npTimer) { clearInterval(npTimer); clearInterval(volTimer); npTimer = volTimer = null; }
+  updateFgPoll();
+}
+// Speaker volume/mute plus the microphone's mute light.
+async function refreshVol() {
+  try {
+    const v = await helper.getVolume();
+    let mic = null;
+    try { mic = (await helper.micState()).muted; } catch {}
+    setVol({ ...v, mic });
+  } catch {}
+}
+// Smart pages: tell phones which program is in front, only while some page asks for it.
+let fgTimer = null;
+function wantsFg() { return cfg.get().pages.some((p) => Array.isArray(p.autoApps) && p.autoApps.length); }
+function updateFgPoll() {
+  const on = phones().length > 0 && wantsFg();
+  if (on && !fgTimer) {
+    fgTimer = setInterval(async () => {
+      try {
+        const f = await helper.foreground();
+        const exe = f && f.exe ? path.basename(f.exe).toLowerCase() : '';
+        if (exe && exe !== live.fg) { live.fg = exe; server.broadcast({ t: 'fg', exe }, (c) => c.role === 'phone' || c.role === 'preview'); }
+      } catch {}
+    }, 800);
+  }
+  if (!on && fgTimer) { clearInterval(fgTimer); fgTimer = null; live.fg = null; }
 }
 function setVol(v) {
   if (JSON.stringify(v) === JSON.stringify(live.vol)) return;
@@ -142,12 +170,24 @@ async function handleMessage(c, msg, binary) {
   switch (msg.t) {
     case 'press': {
       const b = findButton(msg.id);
-      const reply = (ok, error) => server.send(c, { t: 'result', id: msg.id, req: msg.req, ok, error });
+      const reply = (ok, error, extra) => server.send(c, { t: 'result', id: msg.id, req: msg.req, ok, error, ...extra });
       if (!b) return reply(false, 'Button not found');
-      try { await actions.run(b.action); reply(true); } catch (e) { reply(false, e.message); }
-      if (b.action && (b.action.type === 'media' || b.action.type === 'volume')) setTimeout(async () => { try { setVol(await helper.getVolume()); } catch {} }, 250);
+      // Key logic: tap / double press / press and hold. A toggle button runs its second
+      // action while it is "on" and flips after every tap.
+      const which = msg.which === 'hold' || msg.which === 'double' ? msg.which : 'tap';
+      const on = !!live.toggles[b.id];
+      const action = which === 'hold' ? b.hold : which === 'double' ? b.double : (b.toggle && on && b.toggle.action ? b.toggle.action : b.action);
+      try {
+        const r = await actions.run(action);
+        if (which === 'tap' && b.toggle) setToggle(b.id, !on);
+        reply(true, null, r && r.closed ? { note: 'Closed ' + r.closed + ' window' + (r.closed > 1 ? 's' : '') } : null);
+      } catch (e) { reply(false, e.message); }
+      if (action && (action.type === 'media' || action.type === 'volume')) setTimeout(refreshVol, 250);
       break;
     }
+    case 'toggle':
+      if (findButton(msg.id)) setToggle(msg.id, !!msg.on);
+      break;
     case 'sub':
       c.subs = { speaker: !!msg.speaker, spectrum: !!msg.spectrum, mirror: !!msg.mirror };
       updateCapture();
@@ -168,6 +208,18 @@ async function handleMessage(c, msg, binary) {
   }
 }
 
+function setToggle(id, on) {
+  if (on) live.toggles[id] = true; else delete live.toggles[id];
+  server.broadcast({ t: 'toggles', data: live.toggles }, (x) => x.role !== 'capture');
+}
+
+// ---------- sounds (soundboard) ----------
+function playSound(a) {
+  if (a.on === 'phone') return; // the phone plays it itself
+  server.broadcast({ t: 'play', url: a.file, volume: a.volume == null ? 1 : Number(a.volume), id: a.file }, (x) => x.role === 'capture');
+}
+function stopSounds() { server.broadcast({ t: 'stopsounds' }, (x) => x.role === 'capture' || x.role === 'phone'); }
+
 function onConnect(c) {
   if (c.role === 'capture') { server.send(c, captureNeeds()); return; }
   server.send(c, { t: 'config', data: cfg.publicView() });
@@ -176,6 +228,9 @@ function onConnect(c) {
   if (live.np) server.send(c, { t: 'np', data: { ...live.np, thumb: live.npThumb } });
   if (live.vol) server.send(c, { t: 'vol', data: live.vol });
   server.send(c, { t: 'obs', data: publicObs(obs.state()) });
+  server.send(c, { t: 'scenes', data: live.scenes });
+  server.send(c, { t: 'toggles', data: live.toggles });
+  if (live.fg) server.send(c, { t: 'fg', exe: live.fg });
   server.send(c, { t: 'server', data: { host: os.hostname(), version: app.getVersion() } });
   updatePollers();
   pushUiState();
@@ -257,6 +312,44 @@ function importImage(file) {
   return '/u/' + name;
 }
 
+// ---------- backup / restore ----------
+// The setup file carries every picture, icon and sound it uses (as base64) so it
+// works on another PC. Videos over 25 MB are left out. The Wi-Fi key is never saved.
+function exportSetup(file) {
+  const c = JSON.parse(JSON.stringify(cfg.get()));
+  delete c.token; delete c.port;
+  if (c.obs) c.obs.password = '';
+  const used = new Set((JSON.stringify(c).match(/\/u\/[A-Za-z0-9._\/-]+/g) || []).map((u) => u.slice(3)));
+  const media = {};
+  let skipped = 0;
+  for (const rel of used) {
+    const f = path.join(mediaDir, rel);
+    if (!f.startsWith(mediaDir) || !fs.existsSync(f)) continue;
+    if (fs.statSync(f).size > 25 * 1048576) { skipped++; continue; }
+    media[rel] = fs.readFileSync(f).toString('base64');
+  }
+  fs.writeFileSync(file, JSON.stringify({ phonedeck: 1, app: app.getVersion(), saved: new Date().toISOString(), config: c, media }));
+  return { file, files: Object.keys(media).length, skipped };
+}
+function importSetup(file) {
+  let data;
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error('That file is not a PhoneDeck setup'); }
+  const c = data && data.config;
+  if (!c || !Array.isArray(c.pages)) throw new Error('That file is not a PhoneDeck setup');
+  let files = 0;
+  for (const [rel, b64] of Object.entries(data.media || {})) {
+    const f = path.join(mediaDir, rel);
+    if (!f.startsWith(mediaDir) || /\.\./.test(rel)) continue;
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    if (!fs.existsSync(f)) fs.writeFileSync(f, Buffer.from(b64, 'base64'));
+    files++;
+  }
+  const cur = cfg.get();
+  const next = { ...cfg.defaults(), ...c, token: cur.token, port: cur.port, obs: { ...cur.obs, ...(c.obs || {}), password: (c.obs && c.obs.password) || cur.obs.password } };
+  cfg.set(next, 'import');
+  return { pages: c.pages.length, scenes: (c.scenes || []).length, files };
+}
+
 // ---------- IPC for the configurator ----------
 function registerIpc() {
   ipcMain.handle('state', () => uiState());
@@ -293,7 +386,43 @@ function registerIpc() {
     return s.filter((x) => x.name && x.name !== 'PhoneDeck capture').map((x) => ({ id: x.id, name: x.name, thumb: x.thumbnail.toDataURL(), screen: x.id.startsWith('screen') }));
   });
   ipcMain.handle('token:reset', () => { const c = cfg.get(); cfg.set({ ...c, token: crypto.randomBytes(12).toString('base64url') }, 'ui'); return cfg.get().token; });
-  ipcMain.handle('action:test', async (_e, action) => { try { await actions.run(action); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle('action:test', async (_e, action) => { try { const r = await actions.run(action); return { ok: true, closed: r && r.closed }; } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle('scene:run', async (_e, id) => { try { const r = await scenes.run(id); return { ok: true, ...r }; } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle('scenes:state', () => live.scenes);
+  ipcMain.handle('browsers', () => actions.installedBrowsers());
+  ipcMain.handle('monitors', () => helper.monitors());
+  ipcMain.handle('audio:devices', (_e, flow) => helper.audioDevices(flow || 0));
+  ipcMain.handle('windows:apps', async () => {
+    // Programs with a window open right now (for "switch page when this app is in front").
+    const list = await helper.windows();
+    const seen = new Map();
+    for (const w of list) {
+      const exe = path.basename(w.exe || '').toLowerCase();
+      if (!exe || /phonedeck|electron|explorer\.exe|textinputhost|applicationframehost/.test(exe)) continue;
+      if (!seen.has(exe)) seen.set(exe, { exe, title: w.title, path: w.exe });
+    }
+    return [...seen.values()];
+  });
+  ipcMain.handle('pick:sound', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a sound', properties: ['openFile'], filters: [{ name: 'Sounds', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus', 'webm'] }] });
+    if (r.canceled) return null;
+    const file = r.filePaths[0];
+    const ext = path.extname(file).toLowerCase();
+    const buf = fs.readFileSync(file);
+    const name = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + ext;
+    fs.writeFileSync(path.join(mediaDir, name), buf);
+    return { url: '/u/' + name, name: path.basename(file).replace(/\.[^.]+$/, '') };
+  });
+  ipcMain.handle('setup:export', async () => {
+    const r = await dialog.showSaveDialog(win, { title: 'Save a backup of your PhoneDeck setup', defaultPath: 'PhoneDeck setup ' + new Date().toISOString().slice(0, 10) + '.phonedeck.json', filters: [{ name: 'PhoneDeck setup', extensions: ['json'] }] });
+    if (r.canceled || !r.filePath) return null;
+    return exportSetup(r.filePath);
+  });
+  ipcMain.handle('setup:import', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Restore a PhoneDeck setup', properties: ['openFile'], filters: [{ name: 'PhoneDeck setup', extensions: ['json'] }] });
+    if (r.canceled) return null;
+    return importSetup(r.filePaths[0]);
+  });
   ipcMain.handle('login:set', (_e, on) => setLoginItem(on));
   ipcMain.handle('open:external', (_e, url) => shell.openExternal(url));
   ipcMain.handle('capture:prepare', (_e, kind) => { pendingCaptureKind = kind; return true; });
@@ -310,6 +439,7 @@ cfg.onChange((c, prev) => {
   adb.update({ autoReverse: c.adb.autoReverse, autoLaunch: c.adb.autoLaunch, stayAwake: c.adb.stayAwake });
   if (prev && prev.adb.stayAwake !== c.adb.stayAwake) adb.setStayAwake(c.adb.stayAwake);
   if (prev && JSON.stringify(prev.mirror) !== JSON.stringify(c.mirror)) updateCapture();
+  updateFgPoll();
   pushUiState();
 });
 
@@ -330,7 +460,8 @@ function createWindow(show = true) {
   win = new BrowserWindow({
     width: 1360, height: 860, minWidth: 1100, minHeight: 700, show: false,
     backgroundColor: '#0b1020', title: 'PhoneDeck', icon: appIcon(), autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
+    // PHONEDECK_NO_THROTTLE=1 (tests only): keep drawing while covered, so automated screenshots work.
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false, backgroundThrottling: !process.env.PHONEDECK_NO_THROTTLE },
   });
   win.setMenuBarVisibility(false);
   watchSessionEnd(win);
@@ -412,7 +543,12 @@ app.whenReady().then(async () => {
   port = await listenWithFallback(cfg.get().port);
 
   helper.start();
-  actions.init({ shell, obs });
+  actions.init({ shell, obs, hooks: { runScene: (id, ctx) => scenes.run(id, ctx), playSound, stopSounds } });
+  scenes.init({
+    getScenes: () => cfg.get().scenes || [],
+    onState: (st) => { live.scenes = st; server.broadcast({ t: 'scenes', data: st }, (x) => x.role !== 'capture'); sendUi('scenes', st); },
+  });
+  setInterval(() => scenes.refresh(), 4000);
   obs.configure(cfg.get().obs, (s) => {
     live.obs = s;
     server.broadcast({ t: 'obs', data: publicObs(s) }, (c) => c.role !== 'capture');

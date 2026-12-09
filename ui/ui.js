@@ -28,6 +28,7 @@
     undo: [], redo: [], lastKey: null, lastAt: 0, apps: null, previewReady: false, testMode: false,
     device: localStorage.getItem('pd_device') || 'realme',
     iconQuery: '', iconTab: null, lucideTags: null, recording: false,
+    sceneId: null, stepOpen: new Set(), sceneState: {}, monitors: null, browsers: null, audioDevs: {}, runningApps: null,
   };
 
   const DEVICES = {
@@ -84,8 +85,11 @@
   function findBtn(id) {
     let out = null;
     for (const p of U.cfg.pages) if (p.type === 'deck') walk(p.buttons, (b, list, i, parent) => { if (b.id === id) { out = { b, list, i, page: p, parent }; return true; } });
+    // Scene steps look like buttons (id, label, icon, action) so the same editors work on them.
+    if (!out) for (const sc of U.cfg.scenes || []) { const i = (sc.steps || []).findIndex((st) => st && st.id === id); if (i >= 0) { out = { b: sc.steps[i], list: sc.steps, i, scene: sc }; break; } }
     return out;
   }
+  const findScene = (id) => (U.cfg.scenes || []).find((x) => x.id === id);
   function container(where) {
     if (where.folderId) { const f = findBtn(where.folderId); if (!f) return null; f.b.action.buttons = f.b.action.buttons || []; return f.b.action.buttons; }
     const p = page(where.pageId); if (!p) return null; p.buttons = p.buttons || []; return p.buttons;
@@ -109,18 +113,42 @@
   const ACTIONS = [
     { type: 'app', name: 'Open app', icon: 'app-window' },
     { type: 'website', name: 'Website', icon: 'globe' },
+    { type: 'scene', name: 'Scene', icon: 'layers' },
     { type: 'hotkey', name: 'Shortcut', icon: 'keyboard' },
     { type: 'media', name: 'Media', icon: 'music-2' },
     { type: 'obs', name: 'OBS', icon: 'radio' },
+    { type: 'terminal', name: 'Terminal', icon: 'square-terminal' },
+    { type: 'window', name: 'Window', icon: 'panels-top-left' },
     { type: 'system', name: 'System', icon: 'monitor-cog' },
     { type: 'text', name: 'Type text', icon: 'type' },
+    { type: 'sound', name: 'Sound', icon: 'audio-lines' },
+    { type: 'audiodev', name: 'Audio device', icon: 'headphones' },
     { type: 'folder', name: 'Folder', icon: 'folder' },
     { type: 'page', name: 'Go to page', icon: 'book-open' },
     { type: 'file', name: 'File / folder', icon: 'file' },
     { type: 'command', name: 'Command', icon: 'terminal' },
     { type: 'volume', name: 'Set volume', icon: 'volume-2' },
+    { type: 'timer', name: 'Timer', icon: 'timer' },
+    { type: 'stopwatch', name: 'Stopwatch', icon: 'watch' },
+    { type: 'counter', name: 'Counter', icon: 'hash' },
   ];
-  const MEDIA = { playpause: ['Play / Pause', 'play'], next: ['Next', 'skip-forward'], prev: ['Previous', 'skip-back'], stop: ['Stop', 'square'], volup: ['Volume +', 'volume-2'], voldown: ['Volume −', 'volume-1'], mute: ['Mute', 'volume-x'] };
+  // Actions a scene step can't be (they only make sense as a button on the phone).
+  const PHONE_ONLY = ['folder', 'page', 'timer', 'stopwatch', 'counter'];
+  const WINDOW = {
+    maximize: ['Maximize / restore', 'maximize-2'], minimize: ['Minimize', 'minimize-2'], left: ['Snap left half', 'panel-left'], right: ['Snap right half', 'panel-right'],
+    top: ['Snap top half', 'panel-top'], bottom: ['Snap bottom half', 'panel-bottom'], center: ['Center', 'square'], nextscreen: ['Move to next screen', 'monitor-up'],
+    prevscreen: ['Move to previous screen', 'monitor-down'], ontop: ['Always on top (on/off)', 'pin'], close: ['Close window', 'x'],
+  };
+  const AREA_OPTS = [
+    ['none', 'Don\'t move', null], ['max', 'Maximized', [0, 0, 1, 1]], ['full', 'Fill screen', [0, 0, 1, 1]],
+    ['left', 'Left ½', [0, 0, 0.5, 1]], ['right', 'Right ½', [0.5, 0, 0.5, 1]], ['top', 'Top ½', [0, 0, 1, 0.5]], ['bottom', 'Bottom ½', [0, 0.5, 1, 0.5]],
+    ['top-left', 'Top-left ¼', [0, 0, 0.5, 0.5]], ['top-right', 'Top-right ¼', [0.5, 0, 0.5, 0.5]], ['bottom-left', 'Bottom-left ¼', [0, 0.5, 0.5, 0.5]], ['bottom-right', 'Bottom-right ¼', [0.5, 0.5, 0.5, 0.5]],
+    ['left-third', 'Left ⅓', [0, 0, 1 / 3, 1]], ['center-third', 'Middle ⅓', [1 / 3, 0, 1 / 3, 1]], ['right-third', 'Right ⅓', [2 / 3, 0, 1 / 3, 1]],
+    ['left-two-thirds', 'Left ⅔', [0, 0, 2 / 3, 1]], ['right-two-thirds', 'Right ⅔', [1 / 3, 0, 2 / 3, 1]], ['center', 'Centered', [0.15, 0.1, 0.7, 0.8]], ['min', 'Minimized', null],
+  ];
+  const LAUNCHES = ['app', 'terminal', 'website', 'file', 'command'];
+  const SCENE_ICONS = ['layers', 'code', 'clapperboard', 'radio', 'video', 'gamepad-2', 'briefcase', 'music', 'book-open', 'coffee', 'monitor', 'rocket', 'church', 'mic', 'headphones', 'sparkles'];
+  const MEDIA = { playpause: ['Play / Pause', 'play'], next: ['Next', 'skip-forward'], prev: ['Previous', 'skip-back'], stop: ['Stop', 'square'], volup: ['Volume +', 'volume-2'], voldown: ['Volume −', 'volume-1'], mute: ['Mute', 'volume-x'], micmute: ['Mic mute', 'mic-off'] };
   const SYSTEM = { lock: ['Lock PC', 'lock'], sleep: ['Sleep', 'moon'], shutdown: ['Shut down', 'power'], restart: ['Restart', 'rotate-ccw'], signout: ['Sign out', 'log-out'], desktop: ['Show desktop', 'monitor'], taskmgr: ['Task Manager', 'activity'], snip: ['Screenshot', 'scan'], settings: ['Settings', 'settings'], emptybin: ['Empty Recycle Bin', 'trash-2'] };
   const OBS = { scene: ['Switch scene', 'clapperboard'], stream: ['Start / stop stream', 'radio-tower'], record: ['Start / stop recording', 'circle-dot'], pause: ['Pause recording', 'pause'], mute: ['Mute / unmute audio', 'mic-off'], virtualcam: ['Virtual camera', 'webcam'], replay: ['Save replay', 'history'], studio: ['Studio mode', 'columns-2'] };
   const HOTKEY_PRESETS = [
@@ -150,6 +178,15 @@
       case 'command': return { label: 'Command', icon: 'terminal' };
       case 'volume': return { label: 'Volume ' + (a.value ?? 50) + '%', icon: 'volume-2' };
       case 'app': return { label: 'App', icon: 'app-window' };
+      case 'terminal': return { label: a.title || 'Terminal', icon: 'square-terminal' };
+      case 'window': return WINDOW[a.cmd] && { label: WINDOW[a.cmd][0], icon: WINDOW[a.cmd][1] };
+      case 'scene': { const sc = findScene(a.sceneId); return { label: sc ? sc.name : 'Scene', icon: sc && sc.icon ? sc.icon : 'layers' }; }
+      case 'sound': return a.cmd === 'stop' ? { label: 'Stop sounds', icon: 'volume-x' } : { label: a.name || 'Sound', icon: 'audio-lines' };
+      case 'audiodev': return { label: a.deviceName ? a.deviceName.replace(/\s*\(.*\)\s*$/, '') : 'Audio device', icon: a.flow === 1 ? 'mic' : 'headphones' };
+      case 'timer': return { label: 'Timer', icon: 'timer' };
+      case 'stopwatch': return { label: 'Stopwatch', icon: 'watch' };
+      case 'counter': return { label: 'Counter', icon: 'hash' };
+      case 'wait': return { label: 'Wait ' + (a.seconds || 1) + ' s', icon: 'hourglass' };
     }
     return null;
   }
@@ -171,7 +208,7 @@
   function renderAll() { renderNav(); renderTop(); renderStage(); renderInspector(); renderPanel(); }
 
   // ---------- nav ----------
-  const NAV = [['deck', 'Deck', 'layout-grid'], ['look', 'Look', 'palette'], ['connect', 'Connect phone', 'smartphone'], ['integrations', 'Integrations', 'plug'], ['settings', 'Settings', 'settings']];
+  const NAV = [['deck', 'Deck', 'layout-grid'], ['scenes', 'Scenes', 'layers'], ['look', 'Look', 'palette'], ['connect', 'Connect phone', 'smartphone'], ['integrations', 'Integrations', 'plug'], ['settings', 'Settings', 'settings']];
   function renderNav() {
     $('#navItems').replaceChildren(...NAV.map(([id, name, icon]) => h('button', { class: 'navbtn' + (U.view === id ? ' on' : ''), onclick: () => setView(id) }, ic(icon), name)));
     const S = U.state;
@@ -205,7 +242,7 @@
       const ur = $('#undoRedo');
       if (ur) { ur.children[0].disabled = !U.undo.length; ur.children[1].disabled = !U.redo.length; }
     } else {
-      const titles = { connect: ['Connect your phone', 'USB cable or Wi-Fi: pick whichever is easier'], integrations: ['Integrations', 'Weather, OBS Studio and screen mirroring'], settings: ['Settings', 'Startup, speaker and app options'] };
+      const titles = { scenes: ['Scenes', 'One button opens your apps, terminals and websites, and puts every window where you want it'], connect: ['Connect your phone', 'USB cable or Wi-Fi: pick whichever is easier'], integrations: ['Integrations', 'Weather, OBS Studio and screen mirroring'], settings: ['Settings', 'Startup, speaker and app options'] };
       const [t, s] = titles[U.view];
       top.replaceChildren(h('div', null, h('h1', null, t), h('div', { class: 'sub' }, s)));
     }
@@ -346,7 +383,7 @@
       h('button', { 'aria-label': 'More', onclick: () => onSet(Math.min(max, value + 1)) }, ic('plus')));
   }
   function text(value, onInput, attrs = {}) {
-    const el = h(attrs.multiline ? 'textarea' : 'input', { class: 'input', value: value || '', placeholder: attrs.placeholder || '', spellcheck: 'false' });
+    const el = h(attrs.multiline ? 'textarea' : 'input', { class: 'input', value: value || '', placeholder: attrs.placeholder || '', spellcheck: 'false', rows: attrs.rows || null });
     el.addEventListener('input', () => onInput(el.value));
     return el;
   }
@@ -413,12 +450,71 @@
         ...COLORS.map((c) => h('button', { class: 'swatch' + (b.color === c ? ' on' : ''), style: { background: c }, title: c, onclick: () => { edit((x) => { x.color = c; }); rerender(); } })),
         (() => { const inp = h('input', { type: 'color', value: b.color || '#4f8cff' }); inp.addEventListener('change', () => { edit((x) => { x.color = inp.value; }); rerender(); }); return h('label', { class: 'swatch custom' + (b.color && !COLORS.includes(b.color) ? ' on' : ''), title: 'Custom colour' }, inp); })())));
 
-    if (b.action && !['folder', 'page'].includes(b.action.type)) {
+    root.append(moreWaysToPress(b, edit, rerender));
+
+    if (b.action && !PHONE_ONLY.includes(b.action.type)) {
       root.append(h('div', { class: 'sect' }, h('button', {
         class: 'btn block', onclick: async () => { const r = await pd.testAction(findBtn(b.id).b.action); r.ok ? toast('Ran on this PC') : toast(r.error, true); },
       }, ic('play'), 'Test this button on the PC')));
     }
     return root;
+  }
+
+  // ---------- key logic (double press / hold) and two-state buttons ----------
+  function slotGet(x, slot) { return slot === 'toggle.action' ? (x.toggle && x.toggle.action) || null : x[slot] || null; }
+  function slotSet(x, slot, v) {
+    if (slot === 'action') { x.action = v; return; }
+    if (slot === 'toggle.action') { x.toggle = x.toggle || {}; if (v) x.toggle.action = v; else delete x.toggle.action; return; }
+    if (v) x[slot] = v; else delete x[slot];
+  }
+  // A stand-in button whose "action" is another slot of the real one, so actionFields() can edit it.
+  function slotProxy(b, slot, edit) {
+    const pb = { id: b.id, action: slotGet(b, slot), label: '', icon: null, _slot: slot };
+    const pedit = (fn, key) => edit((x) => { const t = { id: x.id, action: slotGet(x, slot), label: '', icon: null }; fn(t); slotSet(x, slot, t.action); }, key ? slot + key : null);
+    return { pb, pedit };
+  }
+  function slotEditor(b, edit, rerender, slot, title, help, noneLabel) {
+    const cur = slotGet(b, slot);
+    const box = h('div', { class: 'slot' }, h('div', { class: 'slot-head' }, h('b', null, title), help ? h('small', null, help) : null));
+    box.append(select([['', noneLabel || 'Nothing'], ...ACTIONS.filter((a) => a.type !== 'folder').map((a) => [a.type, a.name])], cur ? cur.type : '', (v) => {
+      edit((x) => slotSet(x, slot, v ? defaultAction(v) : null));
+      rerender();
+      if (v === 'app') openAppPicker(b.id, slot);
+    }));
+    if (cur) {
+      const { pb, pedit } = slotProxy(b, slot, edit);
+      box.append(actionFields(pb, pedit, rerender));
+      if (!PHONE_ONLY.includes(cur.type)) box.append(h('button', { class: 'btn sm', style: { marginTop: '8px' }, onclick: async () => { const r = await pd.testAction(slotGet(findBtn(b.id).b, slot)); r.ok ? toast('Ran on this PC') : toast(r.error, true); } }, ic('play'), 'Test'));
+    }
+    return box;
+  }
+  function moreWaysToPress(b, edit, rerender) {
+    const live = b.action && ['timer', 'stopwatch', 'counter'].includes(b.action.type);
+    const has = !!(b.hold || b.double || b.toggle);
+    const d = h('details', { class: 'sect more', open: has || U.moreOpen },
+      h('summary', null, ic('pointer'), 'More ways to press', has ? h('span', { class: 'chip ok', style: { marginLeft: 'auto' } }, [b.double && 'double', b.hold && 'hold', b.toggle && 'on/off'].filter(Boolean).join(' · ')) : null));
+    d.addEventListener('toggle', () => { U.moreOpen = d.open; });
+    d.append(slotEditor(b, edit, rerender, 'double', 'Double press', 'Tap twice quickly'));
+    d.append(slotEditor(b, edit, rerender, 'hold', 'Press and hold', live ? 'Holding resets this tile unless you pick something here' : 'Keep your finger down for half a second', live ? 'Reset (default)' : 'Nothing'));
+    // Two states: Stream Deck's "Multi Action Switch" / "Hotkey Switch".
+    d.append(toggle(!!b.toggle, 'On / off button', 'Each tap switches between two looks (and, if you like, two actions)', (v) => {
+      edit((x) => { if (v) x.toggle = { label: (x.label || 'Button') + ' on', icon: null, color: '#ef4444' }; else delete x.toggle; });
+      rerender();
+    }));
+    if (b.toggle) {
+      const t = b.toggle;
+      const tb = h('div', { class: 'slot' }, h('div', { class: 'slot-head' }, h('b', null, 'When it is on')));
+      tb.append(field('Label', text(t.label, (v) => edit((x) => { x.toggle.label = v; }, 'tlabel'), { placeholder: 'e.g. Mic is OFF' })));
+      tb.append(h('div', { class: 'swatches', style: { margin: '8px 0' } },
+        h('button', { class: 'swatch none' + (!t.color ? ' on' : ''), title: 'Same colour', onclick: () => { edit((x) => { x.toggle.color = ''; }); rerender(); } }),
+        ...COLORS.map((c) => h('button', { class: 'swatch' + (t.color === c ? ' on' : ''), style: { background: c }, title: c, onclick: () => { edit((x) => { x.toggle.color = c; }); rerender(); } }))));
+      const tp = { id: b.id, icon: t.icon, action: b.action };
+      const tedit = (fn, key) => edit((x) => { const y = { icon: x.toggle.icon, action: x.action }; fn(y); x.toggle.icon = y.icon; }, key);
+      tb.append(iconSection(tp, tedit, rerender, 'Icon when on'));
+      tb.append(slotEditor(b, edit, rerender, 'toggle.action', 'Action when on', 'Leave as “same” to run the normal action every time and only switch the look', 'Same as the normal action'));
+      d.append(tb);
+    }
+    return d;
   }
 
   function defaultAction(type) {
@@ -432,6 +528,14 @@
       case 'volume': return { type, value: 50 };
       case 'website': return { type, url: '' };
       case 'text': return { type, text: '', enter: false };
+      case 'terminal': return { type, dir: U.state.projectsDir || U.state.home || '', command: '', shell: 'default' };
+      case 'window': return { type, cmd: 'left' };
+      case 'scene': return { type, sceneId: ((U.cfg.scenes || [])[0] || {}).id || '' };
+      case 'sound': return { type, cmd: 'play', on: 'pc', volume: 1 };
+      case 'audiodev': return { type, flow: 0, deviceId: '', deviceName: '' };
+      case 'timer': return { type, seconds: 300 };
+      case 'counter': return { type, start: 0, step: 1 };
+      case 'wait': return { type, seconds: 2 };
       default: return { type };
     }
   }
@@ -444,13 +548,16 @@
       case 'app': {
         const name = a.name || (a.path ? a.path.split(/[\\/]/).pop() : '');
         box.append(field('App', a.appId || a.path
-          ? h('div', { class: 'chosen' }, b.icon && b.icon.kind === 'image' ? h('img', { src: b.icon.value }) : ic('app-window'), h('div', { class: 't' }, h('b', null, name || 'App'), h('small', null, a.path || a.appId)), h('button', { class: 'btn sm', onclick: () => openAppPicker(b.id) }, 'Change'))
-          : h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => openAppPicker(b.id) }, ic('search'), 'Choose an app'))));
+          ? h('div', { class: 'chosen' }, b.icon && b.icon.kind === 'image' ? h('img', { src: b.icon.value }) : ic('app-window'), h('div', { class: 't' }, h('b', null, name || 'App'), h('small', null, a.path || a.appId)), h('button', { class: 'btn sm', onclick: () => openAppPicker(b.id, b._slot) }, 'Change'))
+          : h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => openAppPicker(b.id, b._slot) }, ic('search'), 'Choose an app'))));
         if (a.path) box.append(field('Arguments (optional)', text(a.args, (v) => setA({ args: v }, 'args', { noAuto: true }), { placeholder: 'e.g. --startstreaming' })));
         break;
       }
       case 'website': {
-        box.append(field('Web address', text(a.url, (v) => setA({ url: v }, 'url', { noAuto: true }), { placeholder: 'youtube.com' })));
+        box.append(field('Web address', text(a.url, (v) => setA({ url: v }, 'url', { noAuto: true }), { placeholder: 'youtube.com', multiline: true, rows: 2 }), 'Put several addresses on separate lines to open them as tabs.'));
+        if (!U.browsers) pd.browsers().then((l) => { U.browsers = l; rerender(); }).catch(() => { U.browsers = []; });
+        box.append(field('Open in', select([['default', 'Default browser'], ...(U.browsers || []).map((x) => [x.id, x.name])], a.browser || 'default', (v) => { setA({ browser: v }, null, { noAuto: true }); rerender(); })));
+        if (a.browser && a.browser !== 'default') box.append(toggle(!!a.newWindow, 'Open in a new window', 'Needed if a scene should place this browser window', (v) => { setA({ newWindow: v }, null, { noAuto: true }); rerender(); }));
         box.append(h('div', { class: 'btns', style: { marginTop: '8px' } }, ...WEB_PRESETS.map(([n, url, emo]) => h('button', {
           class: 'btn sm', onclick: () => { edit((x) => { const prev = clone(x.action); x.action.url = url; applyAuto(x, prev, { label: n, icon: { kind: 'emoji', value: emo } }); }); rerender(); },
         }, emo + ' ' + n))));
@@ -495,13 +602,78 @@
         break;
       }
       case 'page':
-        box.append(field('Jump to', select(U.cfg.pages.map((p) => [p.id, p.name || PAGE_TYPES[p.type].name]), a.pageId, (v) => { setA({ pageId: v }, null, { noAuto: true }); })));
+        box.append(field('Jump to', select([['__next', 'Next page →'], ['__prev', '← Previous page'], ...U.cfg.pages.map((p) => [p.id, p.name || PAGE_TYPES[p.type].name])], a.pageId, (v) => {
+          setA({ pageId: v }, null, v === '__next' ? { extra: { label: 'Next page', icon: { kind: 'lucide', value: 'chevron-right' } } } : v === '__prev' ? { extra: { label: 'Previous page', icon: { kind: 'lucide', value: 'chevron-left' } } } : { noAuto: true }); rerender();
+        })));
         break;
       case 'file':
         box.append(field('File or folder', h('div', { class: 'btns' },
           a.path ? h('div', { class: 'chosen', style: { width: '100%' } }, ic('file'), h('div', { class: 't' }, h('b', null, a.path.split(/[\\/]/).pop()), h('small', null, a.path))) : null,
           h('button', { class: 'btn', onclick: async () => { const p = await pd.pickFile({ title: 'Choose a file' }); if (p) { const icon = await pd.fileIcon(p).catch(() => null); edit((x) => { const prev = clone(x.action); x.action.path = p; applyAuto(x, prev, { label: p.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''), icon: icon ? { kind: 'image', value: icon } : null }); }); rerender(); } } }, ic('file'), 'Choose file'),
           h('button', { class: 'btn', onclick: async () => { const p = await pd.pickFile({ folder: true, title: 'Choose a folder' }); if (p) { edit((x) => { const prev = clone(x.action); x.action.path = p; applyAuto(x, prev, { label: p.split(/[\\/]/).pop() || p, icon: { kind: 'lucide', value: 'folder-open' } }); }); rerender(); } } }, ic('folder'), 'Choose folder'))));
+        break;
+      case 'terminal': {
+        box.append(field('Start in folder', h('div', { style: { display: 'flex', gap: '8px' } },
+          text(a.dir, (v) => setA({ dir: v }, 'dir', { noAuto: true }), { placeholder: 'C:\\Users\\you\\Projects\\my-app' }),
+          h('button', { class: 'btn sm', onclick: async () => { const p = await pd.pickFile({ folder: true, title: 'Folder to open the terminal in' }); if (p) { setA({ dir: p }, null, { noAuto: true }); rerender(); } } }, ic('folder-open'), 'Choose'))));
+        box.append(field('Run this command (optional)', text(a.command, (v) => setA({ command: v }, 'tcmd', { noAuto: true }), { placeholder: 'e.g. npm run dev   or   claude' }), 'The terminal stays open afterwards.'));
+        box.append(field('Shell', select([['default', 'Terminal\'s default'], ['powershell', 'Windows PowerShell'], ['pwsh', 'PowerShell 7'], ['cmd', 'Command Prompt']], a.shell || 'default', (v) => { setA({ shell: v }, null, { noAuto: true }); rerender(); })));
+        box.append(field('Window title (optional)', text(a.title, (v) => setA({ title: v }, 'ttitle'), { placeholder: 'e.g. Server' })));
+        box.append(toggle(a.app === 'console', 'Use the classic console window', 'Instead of Windows Terminal', (v) => { setA({ app: v ? 'console' : 'wt' }, null, { noAuto: true }); rerender(); }));
+        break;
+      }
+      case 'window':
+        box.append(field('What to do with the window in front on the PC', select(Object.entries(WINDOW).map(([k, v]) => [k, v[0]]), a.cmd, (v) => { setA({ cmd: v }); rerender(); })));
+        break;
+      case 'scene': {
+        const scs = U.cfg.scenes || [];
+        if (scs.length) box.append(field('Scene', select(scs.map((x) => [x.id, x.name || 'Scene']), a.sceneId, (v) => { setA({ sceneId: v }); rerender(); })));
+        box.append(h('div', { class: 'btns', style: { marginTop: '8px' } },
+          a.sceneId && findScene(a.sceneId) ? h('button', { class: 'btn sm', onclick: () => { U.sceneId = a.sceneId; setView('scenes'); } }, ic('pencil'), 'Edit this scene') : null,
+          h('button', { class: 'btn sm' + (scs.length ? '' : ' primary'), onclick: () => { const id = newScene(); setA({ sceneId: id }); setView('scenes'); } }, ic('plus'), 'New scene')));
+        box.append(h('div', { class: 'help', style: { marginTop: '6px' } }, 'A scene opens several apps, terminals and websites in one go and places their windows.'));
+        break;
+      }
+      case 'sound': {
+        box.append(seg([['play', 'Play a sound', 'play'], ['stop', 'Stop all sounds', 'square']], a.cmd || 'play', (v) => { setA({ cmd: v }); rerender(); }));
+        if ((a.cmd || 'play') === 'play') {
+          box.append(field('Sound file', h('div', { class: 'btns' },
+            a.file ? h('div', { class: 'chosen', style: { width: '100%' } }, ic('audio-lines'), h('div', { class: 't' }, h('b', null, a.name || 'Sound'), h('small', null, a.file))) : null,
+            h('button', { class: 'btn' + (a.file ? '' : ' primary'), onclick: async () => { const r = await pd.pickSound(); if (r) { setA({ file: r.url, name: r.name }, null, { extra: { label: r.name } }); rerender(); } } }, ic('upload'), a.file ? 'Change' : 'Choose a sound (mp3, wav…)'))));
+          box.append(field('Play it on', seg([['pc', 'The PC', 'monitor'], ['phone', 'The phone', 'smartphone']], a.on || 'pc', (v) => { setA({ on: v }, null, { noAuto: true }); rerender(); })));
+          box.append(field('Volume', range(0, 100, 5, Math.round((a.volume == null ? 1 : a.volume) * 100), (v) => v + '%', (v) => setA({ volume: v / 100 }, 'svol', { noAuto: true }))));
+        }
+        break;
+      }
+      case 'audiodev': {
+        const flow = a.flow === 1 ? 1 : 0;
+        box.append(seg([['0', 'Speakers / headphones', 'headphones'], ['1', 'Microphone', 'mic']], String(flow), (v) => { setA({ flow: +v, deviceId: '', deviceName: '' }); rerender(); }));
+        const devs = U.audioDevs[flow];
+        if (!devs) pd.audioDevices(flow).then((l) => { U.audioDevs[flow] = l; rerender(); }).catch(() => { U.audioDevs[flow] = []; rerender(); });
+        box.append(field('Switch Windows to', devs
+          ? select([['', 'Choose a device…'], ...devs.map((d) => [d.id, d.name + (d.isDefault ? '  (in use now)' : '')])].concat(a.deviceId && !devs.some((d) => d.id === a.deviceId) ? [[a.deviceId, (a.deviceName || 'Device') + ' (not connected)']] : []), a.deviceId, (v) => { const d = devs.find((x) => x.id === v); setA({ deviceId: v, deviceName: d ? d.name : '' }); rerender(); })
+          : h('div', { class: 'help' }, 'Loading devices…'), 'Like Stream Deck\'s audio switcher: one tap moves all sound to this device.'));
+        break;
+      }
+      case 'timer': {
+        const sec = Number(a.seconds) || 300;
+        box.append(field('Count down from', h('div', { class: 'row2' },
+          h('label', { class: 'field', style: { margin: 0 } }, h('span', null, 'Minutes'), stepper(Math.floor(sec / 60), 0, 600, (v) => { setA({ seconds: Math.max(1, v * 60 + (sec % 60)) }); rerender(); })),
+          h('label', { class: 'field', style: { margin: 0 } }, h('span', null, 'Seconds'), stepper(sec % 60, 0, 59, (v) => { setA({ seconds: Math.max(1, Math.floor(sec / 60) * 60 + v) }); rerender(); })))));
+        box.append(h('div', { class: 'help' }, 'Tap to start or pause. Press and hold to reset. When it ends the phone beeps and vibrates.'));
+        break;
+      }
+      case 'stopwatch':
+        box.append(h('div', { class: 'help', style: { marginTop: '8px' } }, 'Tap to start or stop. Press and hold to reset. Runs on the phone, so it keeps going while the PC is busy.'));
+        break;
+      case 'counter':
+        box.append(h('div', { class: 'row2' },
+          field('Start at', stepper(Number(a.start) || 0, -999, 9999, (v) => { setA({ start: v }); rerender(); })),
+          field('Each tap adds', stepper(Number(a.step) || 1, -100, 100, (v) => { setA({ step: v }); rerender(); }))));
+        box.append(h('div', { class: 'help' }, 'Press and hold to reset. Handy for deaths, wins, people counted, push-ups…'));
+        break;
+      case 'wait':
+        box.append(field('Wait', stepper(Number(a.seconds) || 1, 1, 120, (v) => { setA({ seconds: v }); rerender(); }), 'Seconds to pause before the next step.'));
         break;
       case 'command':
         box.append(field('Command line', text(a.command, (v) => setA({ command: v }, 'cmd', { noAuto: true }), { placeholder: 'e.g. notepad.exe  or  start spotify:' }), 'Runs with cmd.exe. Advanced: anything you could type in a terminal.'));
@@ -560,10 +732,10 @@
   }
 
   // ---------- icon section ----------
-  function iconSection(b, edit, rerender) {
+  function iconSection(b, edit, rerender, title) {
     const cur = b.icon || {};
     const tab = U.iconTab || (cur.kind === 'emoji' ? 'emoji' : cur.kind === 'image' || cur.kind === 'app' ? 'image' : cur.kind === 'lucide' ? 'icons' : 'none');
-    const sect = h('div', { class: 'sect' }, h('div', { class: 'lab' }, 'Icon'));
+    const sect = h('div', { class: 'sect' }, h('div', { class: 'lab' }, title || 'Icon'));
     sect.append(seg([['icons', 'Icons', 'shapes'], ['emoji', 'Emoji', 'smile'], ['image', 'Image', 'image'], ['none', 'Text only', 'type']], tab, (v) => {
       U.iconTab = v;
       if (v === 'none') edit((x) => { x.icon = null; });
@@ -714,8 +886,38 @@
         U.pageId = U.cfg.pages[Math.max(0, idx - 1)].id; renderAll(); postPreview({ type: 'goto', pageId: U.pageId });
         toast('Page deleted. Ctrl+Z to undo');
       } }, ic('trash-2'), 'Delete page')));
+    root.append(smartSwitch(p, edit, rr));
     root.append(gen);
     return root;
+  }
+
+  // Smart switch = Stream Deck "Smart Profiles": the phone follows the program in front on the PC.
+  function smartSwitch(p, edit, rr) {
+    const apps = p.autoApps || [];
+    const sect = h('div', { class: 'sect' }, h('div', { class: 'lab' }, 'Smart switch'),
+      h('div', { class: 'help' }, 'Your phone jumps to this page while one of these programs is in front on the PC, and goes back to where it was afterwards.'));
+    sect.append(h('div', { class: 'chips' }, ...apps.map((x) => h('span', { class: 'chip app' }, ic('app-window'), x,
+      h('button', { 'aria-label': 'Remove ' + x, onclick: () => { edit((y) => { y.autoApps = (y.autoApps || []).filter((z) => z !== x); }); rr(); } }, ic('x'))))));
+    sect.append(h('div', { class: 'btns', style: { marginTop: '8px' } }, h('button', { class: 'btn sm', onclick: () => pickRunningApp((exe) => { edit((y) => { y.autoApps = [...new Set([...(y.autoApps || []), exe])]; }); rr(); }) }, ic('plus'), 'Add a program')));
+    return sect;
+  }
+  async function pickRunningApp(onPick) {
+    let close;
+    const list = h('div', { class: 'runapps' }, h('div', { class: 'help' }, 'Looking at what\'s open on your PC…'));
+    const own = h('input', { class: 'input', placeholder: 'Or type a program name, e.g. code.exe' });
+    const addOwn = () => { let v = own.value.trim().toLowerCase(); if (!v) return; if (!/\.exe$/.test(v)) v += '.exe'; onPick(v); close(); };
+    own.addEventListener('keydown', (e) => { if (e.key === 'Enter') addOwn(); });
+    close = modal('Switch to this page when… is in front', h('div', null,
+      h('p', { class: 'help', style: { marginTop: 0 } }, 'Programs with a window open right now. Open the one you want first if it is not listed.'), list,
+      h('div', { style: { display: 'flex', gap: '8px', marginTop: '14px' } }, own, h('button', { class: 'btn primary', onclick: addOwn }, 'Add'))));
+    let apps = [];
+    try { apps = await pd.runningApps(); } catch {}
+    list.replaceChildren(...apps.map((a) => {
+      const im = h('span', { class: 'ai' }, ic('app-window'));
+      pd.fileIcon(a.path).then((u) => { if (u) im.replaceChildren(h('img', { src: u, alt: '' })); }).catch(() => {});
+      return h('button', { class: 'runapp', onclick: () => { onPick(a.exe); close(); } }, im, h('div', { class: 't' }, h('b', null, a.exe), h('small', null, a.title)));
+    }));
+    if (!apps.length) list.replaceChildren(h('div', { class: 'help' }, 'No windows found.'));
   }
 
   function zonesEditor(p, edit, rr) {
@@ -849,7 +1051,8 @@
   // ===========================================================================
   function renderPanel() {
     const panel = $('#panel');
-    if (U.view === 'connect') panel.replaceChildren(connectPanel());
+    if (U.view === 'scenes') panel.replaceChildren(scenesPanel());
+    else if (U.view === 'connect') panel.replaceChildren(connectPanel());
     else if (U.view === 'integrations') panel.replaceChildren(integrationsPanel());
     else if (U.view === 'settings') panel.replaceChildren(settingsPanel());
   }
@@ -976,7 +1179,245 @@
     const about = h('div', { class: 'card' }, h('h3', null, ic('info'), 'About'),
       h('p', null, 'PhoneDeck ' + U.state.version + ' · server on port ' + U.state.port + '. Free and open source: github.com/vinitdeep/Own-Controller-Deck · Weather data by Open-Meteo.com'),
       h('div', { class: 'help' }, 'Your settings are saved automatically. Uploaded images and app icons live in:'), h('div', { class: 'urlbox', style: { marginTop: '6px' } }, U.state.mediaDir || ''));
-    return h('div', { class: 'cards' }, general, spk, about);
+    const backup = h('div', { class: 'card' }, h('h3', null, ic('archive'), 'Backup and restore'),
+      h('p', null, 'Save your pages, buttons, scenes and every picture and sound they use into one file. Restore it after reinstalling Windows or on another PC.'),
+      h('div', { class: 'btns' },
+        h('button', { class: 'btn primary', onclick: async () => { try { const r = await pd.exportSetup(); if (r) toast('Saved with ' + r.files + ' picture/sound file' + (r.files === 1 ? '' : 's') + (r.skipped ? ' (' + r.skipped + ' big video left out)' : '')); } catch (e) { toast(e.message, true); } } }, ic('download'), 'Save a backup…'),
+        h('button', { class: 'btn', onclick: async () => { try { const r = await pd.importSetup(); if (r) toast('Restored ' + r.pages + ' page' + (r.pages === 1 ? '' : 's') + ' and ' + r.scenes + ' scene' + (r.scenes === 1 ? '' : 's')); } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), true); } } }, ic('archive-restore'), 'Restore from a file…')),
+      h('div', { class: 'help', style: { marginTop: '8px' } }, 'Your Wi-Fi access key and OBS password are not saved in the file.'));
+    return h('div', { class: 'cards' }, general, backup, spk, about);
+  }
+
+  // ===========================================================================
+  //  SCENES (Stream Deck "Multi Action" + window layouts)
+  // ===========================================================================
+  const STEP_TYPES = ['app', 'terminal', 'website', 'obs', 'hotkey', 'text', 'command', 'wait', 'window', 'media', 'volume', 'sound', 'audiodev', 'scene', 'system', 'file'];
+  const typeInfo = (t) => (t === 'wait' ? { type: 'wait', name: 'Wait', icon: 'hourglass' } : ACTIONS.find((a) => a.type === t) || { type: t, name: t, icon: 'circle' });
+
+  function stepOf(type, o = {}) {
+    const st = { id: uid(), label: o.label || '', icon: o.icon || null, action: { ...defaultAction(type), ...(o.action || {}) }, place: o.place || (LAUNCHES.includes(type) ? { screen: -1, area: 'none' } : null), wait: o.wait || 0 };
+    if (o.reuse === false) st.reuse = false;
+    const au = autoFor(st.action) || {};
+    if (!st.label) st.label = au.label || typeInfo(type).name;
+    if (!st.icon && au.icon) st.icon = { kind: 'lucide', value: au.icon };
+    return st;
+  }
+  function newScene(tpl) {
+    const sc = { id: uid(), name: 'New scene', icon: 'layers', color: '#4f8cff', closeOnSecondPress: true, steps: [], ...(tpl || {}) };
+    commit((c) => { c.scenes = c.scenes || []; c.scenes.push(sc); });
+    U.sceneId = sc.id;
+    return sc.id;
+  }
+  const editScene = (id, fn, key) => commit((c) => { const x = (c.scenes || []).find((y) => y.id === id); if (x) fn(x); }, key ? id + key : null);
+
+  function placeText(pl) {
+    if (!pl || !pl.area || pl.area === 'none') return '';
+    const a = AREA_OPTS.find((x) => x[0] === pl.area);
+    const scr = pl.screen == null || pl.screen < 0 ? 'main screen' : 'screen ' + (Number(pl.screen) + 1);
+    return (a ? a[1] : pl.area) + ' on ' + scr;
+  }
+
+  // ---------- ready-made scenes, laid out for the screens this PC has ----------
+  async function loadSceneHelpers() {
+    if (!U.monitors) U.monitors = await pd.monitors().catch(() => []);
+    if (!U.apps) U.apps = await pd.listApps().catch(() => []);
+  }
+  function screensPlan() {
+    const mons = U.monitors || [];
+    const prim = Math.max(0, mons.findIndex((m) => m.primary));
+    const others = mons.map((m, i) => i).filter((i) => i !== prim);
+    return { n: Math.max(1, mons.length), A: others.length ? others[0] : -1, B: others.length > 1 ? others[1] : others.length ? others[0] : -1 };
+  }
+  async function appStep(re, o = {}) {
+    const a = (U.apps || []).find((x) => re.test(x.name));
+    if (!a) return null;
+    let icon = null;
+    try { icon = { kind: 'image', value: await pd.appIcon(a.id) }; } catch {}
+    return stepOf('app', { ...o, action: { appId: a.id, name: a.name }, label: o.label || a.name, icon });
+  }
+  const scr = (i) => (i < 0 ? -1 : i);
+  const TEMPLATES = [
+    { name: 'Coding', icon: 'code', desc: '3 terminals in your projects folder, Chrome, OBS (and VS Code if installed), each on its own spot', make: async () => {
+      await loadSceneHelpers();
+      const { n, A, B } = screensPlan();
+      const dir = U.state.projectsDir || U.state.home || '';
+      const term = (k, place) => stepOf('terminal', { action: { dir, title: 'Terminal ' + k }, label: 'Terminal ' + k, place });
+      const steps = [];
+      const code = await appStep(/^visual studio code$/i, { place: { screen: -1, area: n >= 3 ? 'max' : n === 2 ? 'left' : 'max' } });
+      if (code) steps.push(code);
+      if (n >= 2) {
+        steps.push(term(1, { screen: scr(A), area: 'left' }), term(2, { screen: scr(A), area: 'top-right' }), term(3, { screen: scr(A), area: 'bottom-right' }));
+      } else {
+        steps.push(term(1, { screen: -1, area: 'top-left' }), term(2, { screen: -1, area: 'bottom-left' }), term(3, { screen: -1, area: 'bottom-right' }));
+      }
+      steps.push(stepOf('website', { action: { url: 'https://github.com', browser: (U.browsers || []).some((x) => x.id === 'chrome') || !U.browsers ? 'chrome' : 'default', newWindow: true }, label: 'Chrome', icon: { kind: 'emoji', value: '🌐' },
+        place: n >= 3 ? { screen: scr(B), area: 'left' } : n === 2 ? { screen: -1, area: 'right' } : { screen: -1, area: 'top-right' } }));
+      const obs = await appStep(/^obs studio/i, { place: n >= 3 ? { screen: scr(B), area: 'right' } : { screen: -1, area: 'min' }, wait: 0 });
+      if (obs) steps.push(obs);
+      return { name: 'Coding', icon: 'code', color: '#22c55e', closeOnSecondPress: true, steps };
+    } },
+    { name: 'Streaming', icon: 'radio', desc: 'OBS full screen, YouTube Studio next to it, volume set', make: async () => {
+      await loadSceneHelpers();
+      const { A } = screensPlan();
+      const steps = [];
+      const obs = await appStep(/^obs studio/i, { place: { screen: -1, area: 'max' }, wait: 3 });
+      if (obs) steps.push(obs);
+      steps.push(stepOf('website', { action: { url: 'https://studio.youtube.com', browser: 'chrome', newWindow: true }, label: 'YouTube Studio', icon: { kind: 'emoji', value: '▶️' }, place: { screen: scr(A), area: A < 0 ? 'right' : 'max' } }));
+      steps.push(stepOf('volume', { action: { value: 60 } }));
+      return { name: 'Streaming', icon: 'radio', color: '#ef4444', closeOnSecondPress: true, steps };
+    } },
+    { name: 'Meeting', icon: 'video', desc: 'Google Meet in a big window, sound up, notes on the side', make: async () => {
+      await loadSceneHelpers();
+      const { A } = screensPlan();
+      return { name: 'Meeting', icon: 'video', color: '#0ea5e9', closeOnSecondPress: true, steps: [
+        stepOf('website', { action: { url: 'https://meet.google.com', browser: 'chrome', newWindow: true }, label: 'Google Meet', icon: { kind: 'emoji', value: '📹' }, place: { screen: -1, area: A < 0 ? 'left-two-thirds' : 'max' } }),
+        stepOf('website', { action: { url: 'https://docs.google.com/document/create', browser: 'chrome', newWindow: true }, label: 'Notes', icon: { kind: 'emoji', value: '📝' }, place: { screen: scr(A), area: A < 0 ? 'right-third' : 'right' } }),
+        stepOf('volume', { action: { value: 70 } }),
+      ] };
+    } },
+  ];
+
+  function scenesPanel() {
+    const scs = U.cfg.scenes || [];
+    if (!scs.find((x) => x.id === U.sceneId)) U.sceneId = scs[0] ? scs[0].id : null;
+    const sc = findScene(U.sceneId);
+    if (!U.monitors) pd.monitors().then((m) => { U.monitors = m; if (U.view === 'scenes') renderPanel(); }).catch(() => { U.monitors = []; });
+    if (!U.browsers) pd.browsers().then((l) => { U.browsers = l; }).catch(() => { U.browsers = []; });
+    const side = h('div', { class: 'scene-side' },
+      ...scs.map((x) => {
+        const st = U.sceneState[x.id] || {};
+        return h('button', { class: 'scene-item' + (x.id === U.sceneId ? ' on' : ''), onclick: () => { U.sceneId = x.id; renderPanel(); } },
+          h('span', { class: 'mini-tile', style: { background: x.color || '#4f8cff' } }, ic(x.icon || 'layers')),
+          h('div', { class: 't' }, h('b', null, x.name || 'Scene'), h('small', null, (x.steps || []).length + ' step' + ((x.steps || []).length === 1 ? '' : 's'))),
+          st.running ? h('span', { class: 'chip warn' }, st.step + '/' + st.total) : st.active ? h('span', { class: 'chip ok' }, 'open') : null);
+      }),
+      h('button', { class: 'btn block', onclick: () => { newScene(); renderPanel(); } }, ic('plus'), 'New empty scene'),
+      h('div', { class: 'lab', style: { margin: '18px 0 8px' } }, 'Or start from a ready-made one'),
+      ...TEMPLATES.map((t) => h('button', { class: 'tpl', onclick: async (e) => {
+        const btn = e.currentTarget; btn.disabled = true;
+        try { const tpl = await t.make(); newScene(tpl); U.stepOpen = new Set(); renderPanel(); toast(t.name + ' scene added. Check the steps, then press Run.'); }
+        finally { btn.disabled = false; }
+      } }, ic(t.icon), h('div', { class: 't' }, h('b', null, t.name), h('small', null, t.desc)))));
+    const main = sc ? sceneEditor(sc) : h('div', { class: 'card scene-intro' },
+      h('h3', null, ic('layers'), 'What is a scene?'),
+      h('p', null, 'One button on your phone that gets your whole PC ready. For example “Coding”: three terminals in your project folder, VS Code, Chrome and OBS, each window snapped to its own screen and side.'),
+      h('p', null, 'Make one on the left, or start from a ready-made scene and change it.'));
+    return h('div', { class: 'scenes' }, side, main);
+  }
+
+  function sceneEditor(sc) {
+    const edit = (fn, key) => editScene(sc.id, fn, key);
+    const rr = () => renderPanel();
+    const st = U.sceneState[sc.id] || {};
+    const steps = sc.steps || [];
+    const head = h('div', { class: 'card' },
+      h('div', { class: 'scene-head' },
+        h('span', { class: 'mini-tile big', style: { background: sc.color || '#4f8cff' } }, ic(sc.icon || 'layers')),
+        (() => { const t = text(sc.name, (v) => { edit((x) => { x.name = v; }, 'name'); const it = document.querySelector('.scene-item.on b'); if (it) it.textContent = v || 'Scene'; }, { placeholder: 'Scene name' }); t.classList.add('title'); return t; })(),
+        h('button', { class: 'btn primary', disabled: !!st.running || !steps.length, onclick: async (e) => {
+          const btn = e.currentTarget; btn.disabled = true;
+          const r = await pd.runScene(sc.id);
+          if (r.ok) toast(r.closed ? 'Closed ' + r.closed + ' window' + (r.closed > 1 ? 's' : '') : 'Done' + (r.windows ? ': ' + r.windows + ' window' + (r.windows > 1 ? 's' : '') + ' placed' : ''));
+          else toast(r.error, true);
+          btn.disabled = false;
+        } }, ic(st.running ? 'loader' : st.active && sc.closeOnSecondPress ? 'square' : 'play'), st.running ? 'Running ' + st.step + '/' + st.total : st.active && sc.closeOnSecondPress ? 'Close its windows' : 'Run now'),
+        h('button', { class: 'btn', title: 'Put a button for this scene on your phone', onclick: () => addSceneButton(sc) }, ic('smartphone'), 'Add to phone'),
+        h('button', { class: 'iconbtn', title: 'Duplicate scene', onclick: () => {
+          const copy = clone(sc); copy.id = uid(); copy.name = (sc.name || 'Scene') + ' copy'; copy.steps = (copy.steps || []).map((x) => ({ ...x, id: uid() }));
+          commit((c) => { c.scenes.push(copy); }); U.sceneId = copy.id; rr();
+        } }, ic('copy')),
+        h('button', { class: 'iconbtn', title: 'Delete scene', onclick: () => {
+          commit((c) => { c.scenes = c.scenes.filter((x) => x.id !== sc.id); }); U.sceneId = null; rr(); toast('Scene deleted. Ctrl+Z to undo');
+        } }, ic('trash-2'))),
+      h('div', { class: 'scene-look' },
+        h('div', { class: 'icongrid small' }, ...SCENE_ICONS.map((n) => h('button', { class: sc.icon === n ? 'on' : '', title: n, onclick: () => { edit((x) => { x.icon = n; }); rr(); } }, ic(n)))),
+        h('div', { class: 'swatches' }, ...COLORS.map((c) => h('button', { class: 'swatch' + (sc.color === c ? ' on' : ''), style: { background: c }, title: c, onclick: () => { edit((x) => { x.color = c; }); rr(); } })))),
+      toggle(!!sc.closeOnSecondPress, 'Press again to close what it opened', 'Windows this scene opened close on the second press. Apps that were already open stay.', (v) => { edit((x) => { x.closeOnSecondPress = v; }); rr(); }));
+
+    const list = h('div', { class: 'card' }, h('h3', null, ic('list-ordered'), 'Steps', h('small', { class: 'muted' }, 'run from top to bottom')));
+    if (!steps.length) list.append(h('div', { class: 'help', style: { margin: '6px 0 12px' } }, 'No steps yet. Add the first one below: an app, a terminal, a website…'));
+    steps.forEach((step, i) => list.append(stepCard(sc, step, i, steps.length)));
+    list.append(h('div', { class: 'addsteps' }, h('div', { class: 'lab' }, 'Add a step'),
+      h('div', { class: 'atypes four' }, ...STEP_TYPES.map((t) => { const A = typeInfo(t); return h('button', { class: 'atype', onclick: () => {
+        const ns = stepOf(t);
+        edit((x) => { x.steps = x.steps || []; x.steps.push(ns); });
+        U.stepOpen.add(ns.id); rr();
+        if (t === 'app') openAppPicker(ns.id);
+        setTimeout(() => { const el = document.querySelector('[data-step="' + ns.id + '"]'); if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 60);
+      } }, ic(A.icon), A.name); }))));
+    return h('div', { class: 'scene-main' }, head, list);
+  }
+
+  function stepCard(sc, step, i, total) {
+    const open = U.stepOpen.has(step.id);
+    const rr = () => renderPanel();
+    const editStep = (fn, key) => commit(() => { const f = findBtn(step.id); if (f) fn(f.b); }, key ? step.id + key : null);
+    const move = (d) => editScene(sc.id, (x) => { const a = x.steps; const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; });
+    const T = typeInfo(step.action && step.action.type);
+    const off = step.enabled === false;
+    const sum = [T.name, placeText(step.place), step.wait ? 'then wait ' + step.wait + ' s' : ''].filter(Boolean).join(' · ');
+    const card = h('div', { class: 'step' + (open ? ' open' : '') + (off ? ' off' : ''), 'data-step': step.id });
+    card.append(h('div', { class: 'step-head', onclick: (e) => { if (e.target.closest('button')) return; open ? U.stepOpen.delete(step.id) : U.stepOpen.add(step.id); rr(); } },
+      h('span', { class: 'num' }, i + 1), miniTile(step),
+      h('div', { class: 't' }, h('b', null, step.label || T.name), h('small', null, off ? 'Skipped' : sum)),
+      h('button', { class: 'iconbtn', title: 'Move up', disabled: i === 0, onclick: () => { move(-1); rr(); } }, ic('chevron-up')),
+      h('button', { class: 'iconbtn', title: 'Move down', disabled: i === total - 1, onclick: () => { move(1); rr(); } }, ic('chevron-down')),
+      h('button', { class: 'iconbtn', title: off ? 'Turn this step back on' : 'Skip this step', onclick: () => { editStep((x) => { if (off) delete x.enabled; else x.enabled = false; }); rr(); } }, ic(off ? 'eye-off' : 'eye')),
+      h('button', { class: 'iconbtn', title: 'Delete step', onclick: () => { editScene(sc.id, (x) => { x.steps.splice(i, 1); }); rr(); } }, ic('trash-2')),
+      h('span', { class: 'chev' }, ic(open ? 'chevron-up' : 'chevron-down'))));
+    if (!open) return card;
+    const body = h('div', { class: 'step-body' });
+    body.append(field('Step name', text(step.label, (v) => { editStep((x) => { x.label = v; }, 'label'); const b = card.querySelector('.step-head b'); if (b) b.textContent = v || T.name; }, { placeholder: T.name })));
+    body.append(actionFields(step, editStep, rr));
+    if (LAUNCHES.includes(step.action.type)) body.append(placementEditor(step, editStep, rr));
+    if (step.action.type === 'app') body.append(toggle(step.reuse !== false, 'If it is already open, use that window', 'Stops a second OBS or Spotify from starting', (v) => { editStep((x) => { if (v) delete x.reuse; else x.reuse = false; }); rr(); }));
+    body.append(h('div', { class: 'row2', style: { alignItems: 'end' } },
+      field('Then wait', stepper(Number(step.wait) || 0, 0, 120, (v) => { editStep((x) => { x.wait = v; }); rr(); }), 'Seconds before the next step. Slow apps like OBS like 2–3 s.'),
+      step.action.type !== 'wait' && !PHONE_ONLY.includes(step.action.type) ? h('button', { class: 'btn sm', onclick: async () => { const r = await pd.testAction(findBtn(step.id).b.action); r.ok ? toast('Ran this step (without placing the window)') : toast(r.error, true); } }, ic('play'), 'Test this step') : h('span')));
+    card.append(body);
+    return card;
+  }
+
+  // Which screen and which part of it the window goes to.
+  function placementEditor(step, editStep, rr) {
+    const pl = step.place || { screen: -1, area: 'none' };
+    const mons = U.monitors || [];
+    const setPl = (patch) => { editStep((x) => { x.place = { ...(x.place || { screen: -1, area: 'none' }), ...patch }; }); rr(); };
+    const box = h('div', { class: 'place' }, h('div', { class: 'lab' }, 'Put its window'));
+    const area = AREA_OPTS.find((a) => a[0] === (pl.area || 'none'));
+    if (mons.length > 1) {
+      const xs = mons.flatMap((m) => [m.bounds[0], m.bounds[2]]), ys = mons.flatMap((m) => [m.bounds[1], m.bounds[3]]);
+      const minX = Math.min(...xs), minY = Math.min(...ys), W = Math.max(...xs) - minX, H = Math.max(...ys) - minY;
+      const k = Math.min(340 / W, 130 / H);
+      const prim = mons.findIndex((m) => m.primary);
+      const sel = pl.screen == null || pl.screen < 0 ? prim : Number(pl.screen);
+      const map = h('div', { class: 'monmap', style: { width: Math.round(W * k) + 'px', height: Math.round(H * k) + 'px' } });
+      mons.forEach((m, i) => {
+        const r = area && area[2];
+        map.append(h('button', {
+          class: 'mon' + (i === sel ? ' on' : ''), title: 'Screen ' + (i + 1) + (m.primary ? ' (main)' : ''),
+          style: { left: Math.round((m.bounds[0] - minX) * k) + 'px', top: Math.round((m.bounds[1] - minY) * k) + 'px', width: Math.round((m.bounds[2] - m.bounds[0]) * k - 3) + 'px', height: Math.round((m.bounds[3] - m.bounds[1]) * k - 3) + 'px' },
+          onclick: () => setPl({ screen: m.primary ? -1 : i }),
+        }, i === sel && r ? h('i', { class: 'win', style: { left: r[0] * 100 + '%', top: r[1] * 100 + '%', width: r[2] * 100 + '%', height: r[3] * 100 + '%' } }) : null,
+        h('span', null, (i + 1) + (m.primary ? ' · main' : ''))));
+      });
+      box.append(map, h('div', { class: 'help', style: { margin: '6px 0 10px' } }, 'Click a screen. They are drawn the way Windows arranges them.'));
+    }
+    box.append(h('div', { class: 'areas' }, ...AREA_OPTS.map(([key, name, r]) => h('button', { class: 'area' + ((pl.area || 'none') === key ? ' on' : ''), title: name, onclick: () => setPl({ area: key }) },
+      h('span', { class: 'pic' }, r && key !== 'max' ? h('i', { style: { left: r[0] * 100 + '%', top: r[1] * 100 + '%', width: r[2] * 100 + '%', height: r[3] * 100 + '%' } }) : ic(key === 'min' ? 'minimize-2' : key === 'max' ? 'maximize-2' : 'ban')),
+      h('small', null, name)))));
+    if (step.action.type === 'website' && (!step.action.browser || step.action.browser === 'default' || !step.action.newWindow) && pl.area && pl.area !== 'none') {
+      box.append(h('div', { class: 'note info', style: { marginTop: '10px' } }, ic('info'), h('div', null, 'To place a browser window, choose a browser above and turn on “Open in a new window”.')));
+    }
+    return box;
+  }
+
+  function addSceneButton(sc) {
+    const deck = page(U.pageId) && page(U.pageId).type === 'deck' ? page(U.pageId) : U.cfg.pages.find((p) => p.type === 'deck');
+    if (!deck) { toast('Add a Buttons page first', true); return; }
+    const b = { id: uid(), label: sc.name || 'Scene', icon: { kind: 'lucide', value: sc.icon || 'layers' }, color: sc.color || '', action: { type: 'scene', sceneId: sc.id } };
+    commit((c) => { const p = c.pages.find((x) => x.id === deck.id); p.buttons = p.buttons || []; let i = p.buttons.findIndex((x) => !x); if (i < 0) i = p.buttons.length; p.buttons[i] = b; });
+    toast('Added a “' + b.label + '” button to ' + (deck.name || 'your deck'));
   }
 
   // ===========================================================================
@@ -1017,7 +1458,8 @@
       h('div', { class: 'gi', style: { background: T.color } }, ic(T.icon)), h('div', null, h('b', null, T.name), h('small', null, T.desc))))));
   }
 
-  async function openAppPicker(btnId) {
+  function rerenderEditor() { if (U.view === 'scenes') renderPanel(); else renderInspector(); }
+  async function openAppPicker(btnId, slot) {
     let close;
     const grid = h('div', { class: 'appgrid' }, h('div', { class: 'help' }, 'Loading your apps…'));
     const q = h('input', { class: 'input', placeholder: 'Search apps: Chrome, OBS, Spotify, Steam…', autofocus: true });
@@ -1029,8 +1471,13 @@
       choose({ type: 'app', path: p, name }, name, icon);
     } }, ic('folder-search'), 'Browse for a program (.exe)…');
     const choose = (action, name, iconUrl) => {
-      commit(() => { const f = findBtn(btnId); if (!f) return; const prev = f.b.action; f.b.action = action; applyAuto(f.b, prev, { label: name, forceLabel: true, icon: iconUrl ? { kind: 'image', value: iconUrl } : null, forceIcon: !!iconUrl }); });
-      close(); renderInspector();
+      commit(() => {
+        const f = findBtn(btnId); if (!f) return;
+        if (slot && slot !== 'action') { slotSet(f.b, slot, action); return; }
+        const prev = f.b.action; f.b.action = action;
+        applyAuto(f.b, prev, { label: name, forceLabel: true, icon: iconUrl ? { kind: 'image', value: iconUrl } : null, forceIcon: !!iconUrl });
+      });
+      close(); rerenderEditor();
       toast(name + ' added');
     };
     close = modal('Choose an app', h('div', null, h('div', { style: { display: 'flex', gap: '10px' } }, q, browse), grid), true);
@@ -1084,6 +1531,11 @@
       if (external) { U.cfg = clone(s.config); afterExternal(); return; }
       renderNav();
       if (U.view === 'connect') { if (!qrCache.url || !qrCache.url.includes(encodeURIComponent(U.cfg.token))) loadQr(); else renderPanel(); }
+    });
+    try { U.sceneState = await pd.scenesState() || {}; } catch {}
+    pd.on('scenes', (st) => {
+      U.sceneState = st || {};
+      if (U.view === 'scenes' && !(document.activeElement && document.activeElement.closest('#panel input, #panel textarea'))) renderPanel();
     });
     pd.on('obs', (o) => {
       U.state.obs = o;

@@ -12,6 +12,8 @@ function connect() {
     if (typeof e.data !== 'string') return;
     const m = JSON.parse(e.data);
     if (m.t === 'need') apply(m);
+    else if (m.t === 'play') playSound(m);
+    else if (m.t === 'stopsounds') stopSounds();
   };
   ws.onclose = () => { setTimeout(connect, 1500); };
 }
@@ -23,6 +25,17 @@ function frame(type, payload) {
   out.set(new Uint8Array(payload), 4);
   return out.buffer;
 }
+
+// ---------------- soundboard (sounds played on the PC) ----------------
+const sounds = new Set();
+function playSound(m) {
+  const a = new Audio(m.url);
+  a.volume = Math.max(0, Math.min(1, m.volume == null ? 1 : m.volume));
+  sounds.add(a);
+  a.onended = a.onerror = () => sounds.delete(a);
+  a.play().catch(() => sounds.delete(a));
+}
+function stopSounds() { for (const a of sounds) { a.pause(); a.src = ''; } sounds.clear(); }
 
 // ---------------- audio ----------------
 const audio = { stream: null, ctx: null, analyser: null, node: null, timer: null, starting: false };

@@ -22,6 +22,13 @@ No app to install on the phone, no account, no cloud. Plug in a USB cable (or sc
 | | |
 |---|---|
 | 🎛️ **Deck buttons** | Open apps, websites, files and folders, press keyboard shortcuts, type text, control media and volume, lock / sleep / shut down, run commands, control OBS. |
+| 🧩 **Scenes** | One button sets up a whole workspace: open several terminals in your projects folder, Chrome with your tabs, OBS and any app, and put each window on the screen and spot you choose (halves, quarters, thirds, any monitor). Press again to close what it opened. Ready-made Coding, Streaming and Meeting scenes. |
+| 👆 **More ways to press** | Each button can do something else on a double tap or a long press, or be an on/off button with two looks and two actions. |
+| ⏱️ **Live buttons** | Timer, stopwatch and counter buttons that show their numbers on the button. |
+| 🔀 **Smart pages** | A page can open by itself when an app comes to the front (for example your OBS page when OBS is in front), and go back when it closes. |
+| 🔉 **Soundboard & audio** | Play sound clips on the PC or the phone, mute the microphone (the button shows when it’s muted), switch speakers/headphones. |
+| 🪟 **Window control** | Snap the front window to a half or quarter, move it to the next screen, maximize, minimize, keep on top. |
+| 💾 **Backup** | Save your whole setup (with its pictures and sounds) to one file and restore it on any PC. |
 | 🎨 **Make it yours** | Icons (2,000+ built-in), emoji or your own pictures, colors, 11 themes (incl. Cyberpunk, Matrix, Synthwave, Tron), button shape and size, rows and columns, labels on/off. 10 built-in wallpapers, 8 animated (moving) backgrounds, or your own picture or video, with visibility, darkness, blur and button-backing sliders so icons stay easy to see. |
 | 📁 **Folders & pages** | Group buttons into folders, swipe between as many pages as you like. |
 | 🎵 **Now playing** | Song title, artist and cover art from Spotify, YouTube in your browser and other players, with play / pause / skip / volume. |
@@ -119,6 +126,7 @@ In Chrome tap **⋮ → Add to Home screen** to get a full-screen app icon.
 ## Using it
 
 - **Edit buttons:** in the **Deck** tab click a button in the preview. On the right choose what it does (Open app, Website, Shortcut, Media, OBS, System, Type text, Folder, Command…), then the label, icon and color. **Test this button** runs it on the PC.
+- **Scenes:** open the **Scenes** tab, start from *Coding*, *Streaming* or *Meeting* (or an empty scene), add steps (open app, terminal, website, OBS, shortcut, wait…) and for each step pick a screen and a spot on it. **Run now** tries it; **Add to phone** puts a button for it on your deck.
 - **Add pages:** click **+** next to the page tabs and pick a page (deck, weather, hardware, now playing, visualizer, speaker, screen mirror, clock, dashboards…).
 - **Look:** themes, columns × rows, button shape, icon size, spacing, labels, wallpaper (still, animated or your own video) and auto-slide.
 - **OBS Studio:** in OBS open *Tools → WebSocket Server Settings*, tick *Enable*, note the port and password, then fill them in under **Integrations → OBS Studio**. Scene, record, stream and mute buttons then light up with OBS’s live state.

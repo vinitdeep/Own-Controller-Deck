@@ -1,5 +1,5 @@
 // PhoneDeck — main process. Turns an Android phone into a Stream Deck + dashboard.
-const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, nativeImage, desktopCapturer, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, nativeImage, desktopCapturer, session, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -187,6 +187,34 @@ function onDisconnect(c) {
   pushUiState();
 }
 
+// ---------- phone screen follows the PC (shutdown / sleep / quit) ----------
+// Tell the phones the PC is going away (the page drops its wake lock and goes
+// black) and press the screen-off key on USB phones. `sync` = Windows is ending
+// the session: there is no later tick, so adb runs blocking.
+let phonesAsleep = false;
+function sleepPhones(why, sync) {
+  if (phonesAsleep || !server || cfg.get().adb.sleepWithPc === false) return;
+  phonesAsleep = true;
+  try { server.broadcast({ t: 'pc', state: 'off', why }, (c) => c.role === 'phone'); } catch {}
+  try { adb.sleepAll(sync); } catch {}
+  // Still running long after a shutdown request = the shutdown was cancelled.
+  if (why === 'shutdown') setTimeout(() => { if (phonesAsleep) { phonesAsleep = false; try { server.broadcast({ t: 'pc', state: 'on' }, (c) => c.role === 'phone'); } catch {} } }, 90000).unref();
+}
+function wakePhones() {
+  if (!phonesAsleep) return;
+  phonesAsleep = false;
+  try { server.broadcast({ t: 'pc', state: 'on' }, (c) => c.role === 'phone'); } catch {}
+  if (cfg.get().adb.sleepWithPc === false) return;
+  // Give USB a moment to come back after resume; a re-plugged phone is woken by openDeck.
+  setTimeout(() => { try { adb.wakeAll(); } catch {} }, 2500);
+}
+function watchSessionEnd(w) {
+  // query-session-end = Windows asks "may I shut down?" (earliest, adb still alive);
+  // session-end = it is happening now. Either one is enough.
+  w.on('query-session-end', () => sleepPhones('shutdown', true));
+  w.on('session-end', () => sleepPhones('shutdown', true));
+}
+
 function publicObs(s) {
   return { connected: s.connected, scene: s.scene, streaming: s.streaming, recording: s.recording, recordPaused: s.recordPaused, virtualcam: s.virtualcam, replay: s.replay, mutes: s.mutes };
 }
@@ -305,6 +333,7 @@ function createWindow(show = true) {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false },
   });
   win.setMenuBarVisibility(false);
+  watchSessionEnd(win);
   win.loadURL('http://127.0.0.1:' + port + '/ui/index.html');
   win.once('ready-to-show', () => { if (show) win.show(); });
   win.on('close', (e) => {
@@ -323,6 +352,7 @@ function createCaptureWindow() {
     show: false, width: 320, height: 240, title: 'PhoneDeck capture', skipTaskbar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, backgroundThrottling: false, sandbox: false },
   });
+  watchSessionEnd(captureWin);
   captureWin.loadURL('http://127.0.0.1:' + port + '/ui/capture.html');
   captureWin.on('closed', () => { captureWin = null; if (!quitting) setTimeout(createCaptureWindow, 2000); });
 }
@@ -411,11 +441,16 @@ app.whenReady().then(async () => {
   const hidden = process.argv.includes('--hidden') || cfg.get().app.startMinimized;
   createWindow(!hidden);
   createCaptureWindow();
+
+  powerMonitor.on('suspend', () => sleepPhones('sleep', false));
+  powerMonitor.on('shutdown', () => sleepPhones('shutdown', true));
+  powerMonitor.on('resume', () => wakePhones());
 });
 
 app.on('window-all-closed', (e) => { /* stay in tray */ });
 app.on('before-quit', () => {
   quitting = true;
+  sleepPhones('quit', true);
   helper.stop();
   adb.stop(false);
   try { cfg.saveNow(); } catch {}

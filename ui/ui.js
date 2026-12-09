@@ -880,6 +880,7 @@
       U.cfg.adb.stayAwake && devs.some((d) => d.stayAwakeBlocked)
         ? h('div', { class: 'note' }, ic('alert-triangle'), h('div', null, 'Your phone doesn’t let the PC switch this on. On the phone open ', h('b', null, 'Settings → Additional settings → Developer options'), ' and turn on ', h('b', null, 'Stay awake'), '. (While the deck is open it keeps the screen on by itself.)'))
         : null,
+      toggle(U.cfg.adb.sleepWithPc !== false, 'Turn the phone screen off when the PC shuts down', 'Also when the PC sleeps or PhoneDeck closes. The deck wakes it again when the PC is back.', (v) => { commit((c) => { c.adb.sleepWithPc = v; }); renderPanel(); }),
       h('details', { class: 'howto', open: !devs.some((d) => d.state === 'device') },
         h('summary', null, ic('help-circle'), 'First time? Turn on USB debugging (any Android phone)'),
         h('ol', { class: 'steps' },

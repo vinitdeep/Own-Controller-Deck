@@ -73,6 +73,24 @@ async function openDeck(serial) {
   return r.ok;
 }
 
+// Turn the screen off on every USB phone (PC shutting down / sleeping / PhoneDeck
+// quitting). `sync` blocks briefly: during Windows shutdown there is no later turn
+// of the event loop. KEYCODE_SLEEP turns the screen off even with "Stay awake" on.
+function sleepAll(sync) {
+  if (!ADB) return;
+  const serials = [...devices.values()].filter((d) => d.state === 'device').map((d) => d.serial);
+  for (const s of serials) {
+    const args = ['-s', s, 'shell', 'input keyevent KEYCODE_SLEEP'];
+    if (sync) { try { require('child_process').execFileSync(ADB, args, { timeout: 2500, windowsHide: true, stdio: 'ignore' }); } catch {} }
+    else adb(args, 4000);
+  }
+  return serials.length;
+}
+
+function wakeAll() {
+  for (const d of devices.values()) if (d.state === 'device') shell(d.serial, 'input keyevent KEYCODE_WAKEUP');
+}
+
 function emit() { const list = [...devices.values()]; for (const fn of listeners) fn(list); }
 
 async function poll() {
@@ -138,7 +156,7 @@ function stop(killServer) {
 function update(o) { Object.assign(opts, o); }
 
 module.exports = {
-  start, stop, update, setStayAwake, openDeck,
+  start, stop, update, setStayAwake, openDeck, sleepAll, wakeAll,
   list: () => [...devices.values()],
   onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
   reconnect: async () => { for (const d of devices.values()) if (d.state === 'device') { await reverse(d.serial); } },

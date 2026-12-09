@@ -145,6 +145,12 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 /* ---------- connection overlay ---------- */
 #overlay { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; background: radial-gradient(100% 100% at 50% 0%, #15213d, #070a14); text-align: center; padding: 24px; }
 #overlay[hidden] { display: none; }
+/* PC off: pure black so the AMOLED screen is dark; the note fades out after a few seconds. */
+#pcsleep { position: absolute; inset: 0; z-index: 60; display: grid; place-items: center; background: #000; text-align: center; padding: 24px; }
+#pcsleep[hidden] { display: none; }
+#pcsleep > div { display: grid; gap: 6px; color: #8b93a7; font-size: 14px; transition: opacity 1.5s; }
+#pcsleep b { color: #c9d1e3; font-size: 17px; font-weight: 600; }
+#pcsleep.dim > div { opacity: 0; }
 #overlay .logo { width: 64px; height: 64px; border-radius: 18px; margin: 0 auto 16px; background: linear-gradient(135deg, #4f8cff, #8b5cf6); display: grid; place-items: center; box-shadow: 0 12px 40px rgba(79, 140, 255, .4); }
 #overlay .logo .ic { font-size: 34px; color: #fff; }
 #overlay h2 { margin: 0 0 6px; font-size: 20px; font-weight: 700; }

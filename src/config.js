@@ -53,7 +53,7 @@ function defaults() {
     ],
     weather: { city: '', lat: null, lon: null, units: 'c' },
     obs: { enabled: false, host: '127.0.0.1', port: 4455, password: '' },
-    adb: { autoReverse: true, autoLaunch: true, stayAwake: true },
+    adb: { autoReverse: true, autoLaunch: true, stayAwake: true, sleepWithPc: true },
     app: { startWithWindows: false, startMinimized: false, closeToTray: true },
     speaker: { latency: 0.12 },
     mirror: { sourceId: '', fps: 15, quality: 0.7, maxWidth: 1280 },

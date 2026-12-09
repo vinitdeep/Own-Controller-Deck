@@ -83,7 +83,7 @@
       switch (m.t) {
         case 'auth':
           if (!m.ok) { S.authFailed = true; showOverlay('auth'); }
-          else { S.authFailed = false; S.connected = true; S.via = m.via; hideOverlay(); sendSubs(); updateHud(); }
+          else { S.authFailed = false; S.connected = true; S.via = m.via; clearTimeout(S.lostTimer); pcAsleep(false); hideOverlay(); sendSubs(); updateHud(); }
           break;
         case 'config': onConfig(m.data); break;
         case 'hw': onHw(m.data); break;
@@ -93,12 +93,16 @@
         case 'obs': S.obs = m.data || {}; refreshStates(); break;
         case 'result': onResult(m); break;
         case 'server': S.server = m.data; break;
+        case 'pc': m.state === 'off' ? pcAsleep(true) : pcAsleep(false); break;
       }
     };
     ws.onclose = () => {
+      const was = S.connected;
       S.connected = false;
       updateHud();
       if (!S.authFailed) showOverlay('connecting');
+      // PC gone for a while (shut down, crashed, cable out): stop holding the screen on.
+      if (was) { clearTimeout(S.lostTimer); S.lostTimer = setTimeout(() => { if (!S.connected) pcAsleep(true); }, 20000); }
       setTimeout(connect, Math.min(5000, 600 + retry++ * 700));
     };
   }
@@ -636,15 +640,46 @@
   }
   let wakeLock = null;
   async function requestWake() {
-    if (PREVIEW) return;
+    if (PREVIEW || S.asleep) return;
     try { if ('wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); return; } } catch {}
     // Fallback for http (Wi-Fi) pages: a tiny looping muted video keeps the screen on.
     const v = $('#keepawake');
     if (v && v.paused) v.play().catch(() => {});
   }
+  // PC is off: let the phone's normal screen timeout work again and show pure black
+  // (the AMOLED panel is dark). The PC turns the screen off itself over USB; this
+  // covers Wi-Fi phones and the PC vanishing without warning.
+  function pcAsleep(on) {
+    if (PREVIEW) return;
+    const sl = S.config && S.config.adb && S.config.adb.sleepWithPc === false ? false : on;
+    if (!!S.asleep === sl) return;
+    S.asleep = sl;
+    const el = $('#pcsleep');
+    if (sl) {
+      try { wakeLock && wakeLock.release(); } catch {}
+      wakeLock = null;
+      const v = $('#keepawake'); if (v) v.pause();
+      const w = document.querySelector('#wall video'); if (w) w.pause();
+      el.classList.remove('dim'); el.hidden = false;
+      clearTimeout(pcAsleep.t); pcAsleep.t = setTimeout(() => el.classList.add('dim'), 6000);
+    } else {
+      clearTimeout(pcAsleep.t);
+      el.hidden = true;
+      requestWake();
+      const w = document.querySelector('#wall video'); if (w && document.visibilityState === 'visible') w.play().catch(() => {});
+    }
+  }
+  // Tapping the black screen shows the note again (and leaves it if the PC is back).
+  $('#pcsleep').addEventListener('click', () => {
+    if (S.connected) return pcAsleep(false);
+    const el = $('#pcsleep'); el.classList.remove('dim');
+    clearTimeout(pcAsleep.t); pcAsleep.t = setTimeout(() => el.classList.add('dim'), 6000);
+  });
+  window.pdSleep = pcAsleep; // debugging from the PC: pdSleep(true)
+
   document.addEventListener('visibilitychange', () => {
     const v = document.querySelector('#wall video');
-    if (document.visibilityState === 'visible') { requestWake(); if (v) v.play().catch(() => {}); }
+    if (document.visibilityState === 'visible') { requestWake(); if (v && !S.asleep) v.play().catch(() => {}); }
     else if (v) v.pause(); // save battery while the screen is off
   });
   document.addEventListener('pointerdown', () => requestWake(), { once: true });

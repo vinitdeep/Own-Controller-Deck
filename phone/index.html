@@ -22,6 +22,12 @@
     <div id="toast" role="status" aria-live="polite"></div>
     <div id="confirm" hidden></div>
     <div id="overlay" hidden></div>
+    <div id="cam" hidden>
+      <video id="camVideo" muted playsinline autoplay></video>
+      <div id="camTop"><span id="camStatus" class="campill"></span><span id="camHint" class="campill soft" hidden></span></div>
+      <div id="camBar"></div>
+      <div id="camDim" hidden><div><b>Camera is on</b><span>Screen dimmed to save battery. Tap to show.</span></div></div>
+    </div>
     <div id="pcsleep" hidden><div><b>Your PC is off</b><span>The deck comes back by itself when the PC starts.</span></div></div>
   </div>
   <video id="keepawake" src="/p/keepawake.mp4" muted playsinline loop style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"></video>

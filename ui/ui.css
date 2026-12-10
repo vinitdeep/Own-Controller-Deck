@@ -328,3 +328,12 @@ details.more > summary .ic { color: var(--accent); }
 .runapp .ai img { width: 30px; height: 30px; object-fit: contain; }
 .runapp .t { min-width: 0; display: flex; flex-direction: column; }
 .runapp small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* phone as webcam */
+.camprev { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #05070d; border: 1px solid rgba(255, 255, 255, .08); margin: 10px 0; display: grid; place-items: center; }
+.camprev-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.camprev-off { display: grid; justify-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.camprev-off .ic { font-size: 30px; opacity: .6; }
+.camprev-img { cursor: crosshair; }
+.camprev-ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 2px solid #facc15; border-radius: 10px; pointer-events: none; animation: camprevring 1.2s ease-out forwards; }
+@keyframes camprevring { 0% { transform: scale(1.5); opacity: 0; } 20% { transform: scale(1); opacity: 1; } 100% { opacity: 0; } }

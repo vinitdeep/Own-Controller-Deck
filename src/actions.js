@@ -193,6 +193,9 @@ async function run(action, ctx = {}) {
     case 'scene':
       if (!hooks.runScene) throw new Error('Scenes are not ready');
       return hooks.runScene(action.sceneId, ctx);
+    case 'camera':
+      if (!hooks.camera) throw new Error('The camera is not ready');
+      return hooks.camera(action);
     case 'sound':
       if (action.cmd === 'stop') return hooks.stopSounds && hooks.stopSounds();
       if (!action.file) throw new Error('No sound chosen');

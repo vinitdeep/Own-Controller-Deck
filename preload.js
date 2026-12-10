@@ -31,6 +31,11 @@ contextBridge.exposeInMainWorld('pd', {
   pickSound: invoke('pick:sound'),
   exportSetup: invoke('setup:export'),
   importSetup: invoke('setup:import'),
+  camState: invoke('cam:state'),
+  camInstall: invoke('cam:install'),
+  camUninstall: invoke('cam:uninstall'),
+  camCommand: invoke('cam:cmd'),
+  camPreview: invoke('cam:preview'),
   pathForFile: (file) => webUtils.getPathForFile(file),
   on: (channel, cb) => {
     const fn = (_e, data) => cb(data);

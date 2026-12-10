@@ -3,3 +3,6 @@ dist/
 vendor/platform-tools/
 SAVE.md
 *.log
+vendor/cam/
+native/cam/.deps/
+native/cam/.obj/

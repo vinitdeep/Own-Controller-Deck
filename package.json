@@ -1,7 +1,7 @@
 {
   "name": "phonedeck",
   "productName": "PhoneDeck",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Turn an old Android phone into a Stream Deck + smart dashboard for your PC",
   "main": "main.js",
   "author": "vinitdeep",
@@ -9,8 +9,9 @@
   "scripts": {
     "start": "electron .",
     "get-adb": "node tools/get-adb.js",
-    "predist": "node tools/get-adb.js --if-missing",
-    "dist": "electron-builder --win portable nsis"
+    "predist": "node tools/get-adb.js --if-missing && node tools/build-cam.js --if-missing",
+    "dist": "electron-builder --win portable nsis",
+    "build-cam": "node tools/build-cam.js"
   },
   "build": {
     "appId": "com.vinit.phonedeck",
@@ -19,6 +20,7 @@
       "**/*",
       "!dist/**",
       "!tools/**",
+      "!native/**",
       "!docs/**",
       "!*.md",
       "!.git*"

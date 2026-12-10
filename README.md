@@ -35,6 +35,7 @@ No app to install on the phone, no account, no cloud. Plug in a USB cable (or sc
 | 🖥️ **Hardware monitor** | CPU, GPU (NVIDIA: load, temperature, VRAM), RAM, network speed and free disk space. |
 | ⛅ **Weather** | Current weather, the next hours, and a 7-day forecast for your city. |
 | 📊 **Dashboards** | Ready-made “Gamer” and “Productivity” widget pages, a big clock, and an audio visualizer that dances to whatever your PC plays. |
+| 📷 **Phone as webcam** | Your phone’s camera becomes **PhoneDeck Camera**, a real webcam in Zoom, Google Meet, Teams, Discord, OBS and the Windows Camera app (Windows 11, USB). It switches on by itself when an app opens it. Manual exposure, focus (tap to focus) and white balance from the phone or the PC. |
 | 🔊 **Phone as speaker** | Everything your PC plays can come out of the phone. |
 | 🪞 **Screen mirror** | Watch your PC screen (or one window) on the phone. |
 | 🔁 **Auto-slide** | Pages can rotate by themselves; tap to stop on one. |
@@ -130,6 +131,7 @@ In Chrome tap **⋮ → Add to Home screen** to get a full-screen app icon.
 - **Add pages:** click **+** next to the page tabs and pick a page (deck, weather, hardware, now playing, visualizer, speaker, screen mirror, clock, dashboards…).
 - **Look:** themes, columns × rows, button shape, icon size, spacing, labels, wallpaper (still, animated or your own video) and auto-slide.
 - **OBS Studio:** in OBS open *Tools → WebSocket Server Settings*, tick *Enable*, note the port and password, then fill them in under **Integrations → OBS Studio**. Scene, record, stream and mute buttons then light up with OBS’s live state.
+- **Phone as webcam (Windows 11):** open the **Camera** tab and click **Install PhoneDeck Camera** (one Windows admin prompt, once). Keep the phone on USB, then pick **PhoneDeck Camera** as the camera in your video app (some apps show “PhoneDeck Camera (Windows Virtual Camera)”). The phone camera starts by itself and stops when the app lets go. The first time, Chrome on the phone asks for the camera: tap **Allow**. On the phone you can switch to the back camera (sharper), zoom, turn on the flashlight, dim the screen or go back to the deck while it keeps filming. The **picture settings** (sliders button on the phone, or *Camera controls* in the PC’s Camera tab) give auto or manual exposure (shutter, ISO, brightness), auto or manual focus with tap-to-focus (click the preview on the PC), auto or manual white balance, brightness / contrast / colour / sharpness where the phone offers them, and a framing grid. Each control only shows when your phone’s camera supports it, and the settings are kept separately for the front and back camera. Turn the phone sideways for a full wide picture. It sends 1280 × 720 at 30 fps. Like most webcams, one app can use it at a time; to have it in OBS *and* a call, add it in OBS and use OBS’s Virtual Camera in the call. A **Phone camera** button can start/stop it from the deck. The camera only works over USB because Chrome allows cameras only on secure pages.
 - **Phone as speaker:** open the *Phone speaker* page and tap **Play PC sound here**. There is a short delay (about a third of a second), fine for music and videos in the background.
 - **Undo:** `Ctrl + Z` / `Ctrl + Y`. `Delete` removes the selected button.
 
@@ -139,6 +141,7 @@ In Chrome tap **⋮ → Add to Home screen** to get a full-screen app icon.
 - Over USB the phone talks to the PC through the cable only.
 - Over Wi-Fi a phone needs the secret key from the QR code. **New access key** in *Connect phone* disconnects every Wi-Fi phone at once.
 - The only internet requests are for weather (Open-Meteo) and the websites you put on your own buttons.
+- The phone camera picture goes from the phone to the PC over the USB cable and from PhoneDeck to the camera driver over `localhost` only. The phone camera is only on while an app uses PhoneDeck Camera, or while you turned it on yourself.
 
 ## Build from source
 
@@ -147,16 +150,20 @@ git clone https://github.com/vinitdeep/Own-Controller-Deck.git
 cd Own-Controller-Deck
 npm install
 npm run get-adb   # downloads Google's adb into vendor/platform-tools
+npm run build-cam # builds the webcam driver into vendor/cam (needs Visual Studio 2022 C++ Build Tools + Windows 11 SDK)
 npm start         # run it
 npm run dist      # build the installer + portable exe into dist/
 ```
 
 **How it works:** an Electron app on the PC runs a small local web server. The phone opens that page in Chrome (over `adb reverse` on USB, or your LAN on Wi-Fi) and talks to the PC over a WebSocket. Windows actions go through one long-running PowerShell helper (keyboard input, volume, now-playing, app icons). System audio is captured for the speaker and the visualizer.
 
+**The webcam:** the phone encodes its camera with its hardware H.264 encoder (WebCodecs) and sends it over the WebSocket. A hidden window on the PC decodes it, fits it into 1280 × 720 and hands raw frames to `src/camera.js`. `native/cam` is a Windows 11 virtual camera (Media Foundation `MFCreateVirtualCamera`): `PhoneDeckCam.dll` is the media source, registered once under `%ProgramFiles%\PhoneDeck Camera`, and runs inside Windows’ Frame Server service. When an app opens the camera it connects back to PhoneDeck on `127.0.0.1:7340` for frames, which is also how PhoneDeck knows to switch the phone camera on. `PhoneDeckCamHost.exe` keeps the device listed while PhoneDeck runs.
+
 ## Credits
 
 - Icons: [Lucide](https://lucide.dev) (ISC license)
 - Weather data: [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0)
+- Webcam driver: based on [VCamSample](https://github.com/smourier/VCamSample) by Simon Mourier (MIT), built with Microsoft’s [WIL](https://github.com/microsoft/wil) (MIT)
 - USB connection: Android Debug Bridge (`adb`) from Google’s Android SDK Platform-Tools (Apache 2.0); its notice file ships with the app
 - Built with [Electron](https://www.electronjs.org), [obs-websocket-js](https://github.com/obs-websocket-community-projects/obs-websocket-js), [systeminformation](https://github.com/sebhildebrandt/systeminformation), [qrcode](https://github.com/soldair/node-qrcode) and [ws](https://github.com/websockets/ws)
 

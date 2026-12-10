@@ -75,7 +75,7 @@
       retry = 0;
       ws.send(JSON.stringify({
         t: 'hello', role: PREVIEW ? 'preview' : 'phone', token: localStorage.getItem('pd_token') || '',
-        info: { w: screen.width, h: screen.height, dpr: devicePixelRatio, ua: navigator.userAgent, standalone: matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches },
+        info: { w: screen.width, h: screen.height, dpr: devicePixelRatio, ua: navigator.userAgent, standalone: matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches, camera: camSupported(), visible: document.visibilityState === 'visible' },
       }));
     };
     ws.onmessage = (e) => {
@@ -84,7 +84,7 @@
       switch (m.t) {
         case 'auth':
           if (!m.ok) { S.authFailed = true; showOverlay('auth'); }
-          else { S.authFailed = false; S.connected = true; S.via = m.via; clearTimeout(S.lostTimer); pcAsleep(false); hideOverlay(); sendSubs(); updateHud(); }
+          else { S.authFailed = false; S.connected = true; S.via = m.via; clearTimeout(S.lostTimer); pcAsleep(false); hideOverlay(); sendSubs(); updateHud(); if (cam.on) { cam.keyNext = true; camReport(); } }
           break;
         case 'config': onConfig(m.data); break;
         case 'hw': onHw(m.data); break;
@@ -99,6 +99,10 @@
         case 'scenes': S.scenes = m.data || {}; refreshStates(); break;
         case 'fg': onForeground(m.exe); break;
         case 'stopsounds': stopPhoneSounds(); break;
+        case 'cam': if (m.on) camStart(m.opts); else camStop(false); break;
+        case 'cam:key': cam.keyNext = true; break;
+        case 'cam:use': camUse(m); break;
+        case 'cam:cmd': camAction(m.cmd, m.value); break;
       }
     };
     ws.onclose = () => {
@@ -471,6 +475,7 @@
     }
     if (LIVE_TILES[a.type]) { liveTap(b, a); updateLive(t); flip(); return true; }
     if (a.type === 'sound' && a.on === 'phone') { playPhoneSound(a); flip(); return true; }
+    if (a.type === 'camera') { camAction(a.cmd || 'toggle'); flip(); return true; }
     return false;
   }
 
@@ -523,6 +528,7 @@
     if (a.type === 'media' && a.cmd === 'micmute') return { on: !!(S.vol && S.vol.mic), live: true };
     if (a.type === 'scene') { const sc = S.scenes[a.sceneId] || {}; return { on: !!sc.active, running: !!sc.running }; }
     if (a.type === 'stopwatch' || a.type === 'timer') { const v = liveGet(a.type)[a._id]; return { on: !!(v && v.running) }; }
+    if (a.type === 'camera') return { on: cam.on, live: cam.on && cam.apps > 0 };
     return null;
   }
   function refreshStates() {
@@ -794,6 +800,462 @@
     createImageBitmap(blob).then((bmp) => mirrorSink(bmp)).catch(() => {});
   }
 
+  // ---------- phone as webcam ----------
+  // The PC's "PhoneDeck Camera" shows this phone's camera. Frames are encoded here with the
+  // phone's hardware encoder (H.264, VP8 as a fallback) and sent over the WebSocket as
+  // binary type 4: [4, flags(1 = key), codec(1 avc base, 3 avc main, 2 vp8), 0, w u16, h u16, ms u32, data].
+  // Chrome only allows the camera on secure pages, i.e. over USB (http://localhost).
+  const QUALITY = { sd: [640, 360, 1200000], hd: [1280, 720, 3500000], fhd: [1920, 1080, 6000000] };
+  const cam = { on: false, starting: false, gen: 0, stream: null, track: null, reader: null, encoder: null, encW: 0, encH: 0, codec: 0, encoding: false,
+    keyNext: true, lastKeyAt: 0, facing: '', opts: {}, apps: 0, want: false, frames: 0, sent: 0, dropped: 0, view: true, dim: false, lastTouch: 0 };
+  function camSupported() { return !PREVIEW && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && window.isSecureContext && 'VideoEncoder' in window; }
+
+  function camReport(extra) {
+    const t = cam.track;
+    let caps = {}, set = {};
+    try { caps = (t && t.getCapabilities && t.getCapabilities()) || {}; } catch {}
+    try { set = (t && t.getSettings()) || {}; } catch {}
+    send({ t: 'cam:state', on: cam.on, facing: cam.facing, w: cam.encW || set.width || 0, h: cam.encH || set.height || 0, codec: cam.codec,
+      caps: { torch: !!caps.torch, zoom: caps.zoom ? { min: caps.zoom.min, max: caps.zoom.max, step: caps.zoom.step } : null }, torch: !!set.torch, zoom: set.zoom,
+      adj: cam.on ? camAdjInfo() : null, grid: !!cam.grid, ...extra });
+  }
+
+  async function camStart(opts) {
+    if (PREVIEW) return;
+    if (!camSupported()) {
+      const why = window.isSecureContext ? 'This browser can\'t stream video. Use Chrome.' : 'The camera works when the phone is plugged in with USB';
+      toast(why, true, 'video-off');
+      send({ t: 'cam:state', on: false, error: why });
+      return;
+    }
+    // A PhoneDeck tab in the background can't open the camera: say so, the PC asks the visible tab.
+    if (document.visibilityState !== 'visible' && !cam.on) { send({ t: 'cam:state', on: false, error: '', hidden: true }); return; }
+    // Already filming with these settings (e.g. the PC repeats a start): nothing to do.
+    const restart = !!(opts && opts.restart);
+    if (opts) { opts = { ...opts }; delete opts.restart; }
+    if (!restart && cam.on && !cam.starting && opts && cam.track && cam.track.readyState === 'live' && (opts.facing || 'user') === cam.facing
+      && (opts.quality || 'hd') === (cam.opts.quality || 'hd') && (opts.fps || 30) === (cam.opts.fps || 30)) { cam.opts = { ...cam.opts, ...opts }; camReport(); return; }
+    const gen = ++cam.gen;
+    camRelease();
+    cam.opts = { ...((S.config && S.config.camera) || {}), ...(opts || {}) };
+    cam.facing = cam.opts.facing === 'environment' ? 'environment' : 'user';
+    const [W, H] = QUALITY[cam.opts.quality] || QUALITY.hd;
+    cam.starting = true; cam.view = true;
+    camShow('Starting camera\u2026');
+    try {
+      cam.base = { width: { ideal: W }, height: { ideal: H }, frameRate: { ideal: Math.min(30, cam.opts.fps || 30), max: 30 } };
+      cam.cons = {};
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: cam.facing }, ...cam.base } });
+      if (gen !== cam.gen) { stream.getTracks().forEach((x) => x.stop()); return; }
+      cam.stream = stream;
+      cam.track = stream.getVideoTracks()[0];
+      cam.track.onended = () => { if (gen === cam.gen && cam.on) camStop(false, 'The camera was closed'); };
+      const v = $('#camVideo');
+      v.srcObject = stream;
+      v.play().catch(() => {});
+      cam.on = true; cam.keyNext = true; cam.lastTouch = Date.now();
+      cam.adjDefaults = camSettings();
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('pdCamAdj:' + cam.facing) || 'null'); } catch {}
+      if (saved) await camAdjust(saved, false);
+      v.onloadedmetadata = camGridPlace;
+      camPump(gen);
+      camReport();
+      requestWake();
+    } catch (e) {
+      if (gen !== cam.gen) return;
+      const msg = e && e.name === 'NotAllowedError' ? 'Camera permission was refused. Allow the camera for this page in Chrome' + '\u2019' + 's site settings.'
+        : e && e.name === 'NotReadableError' ? 'Another app is using the phone camera' : (e && e.message) || 'Could not open the camera';
+      camStop(false, msg);
+      toast(msg, true, 'video-off');
+    } finally { if (gen === cam.gen) cam.starting = false; camShow(); }
+  }
+
+  function camRelease() {
+    try { cam.reader && cam.reader.cancel(); } catch {}
+    try { cam.encoder && cam.encoder.state !== 'closed' && cam.encoder.close(); } catch {}
+    if (cam.stream) cam.stream.getTracks().forEach((x) => x.stop());
+    Object.assign(cam, { stream: null, track: null, reader: null, encoder: null, encW: 0, encH: 0, codec: 0, encoding: false });
+    const v = $('#camVideo'); if (v) v.srcObject = null;
+  }
+
+  // user = stopped by hand on the phone (the PC then won't restart it while the app stays open)
+  function camStop(user, error) {
+    cam.gen++;
+    const was = cam.on || cam.starting;
+    camRelease();
+    cam.on = false; cam.starting = false; cam.facing = ''; cam.dim = false;
+    if (was || error) send({ t: 'cam:state', on: false, user: !!user, error: error || '' });
+    camShow();
+    refreshStates();
+  }
+
+  // Reads camera frames and feeds the encoder (only while the PC wants them).
+  function camPump(gen) {
+    if ('MediaStreamTrackProcessor' in window) {
+      const reader = new MediaStreamTrackProcessor({ track: cam.track }).readable.getReader();
+      cam.reader = reader;
+      (async () => {
+        for (;;) {
+          let r;
+          try { r = await reader.read(); } catch { break; }
+          if (r.done) break;
+          if (gen !== cam.gen) { r.value.close(); break; }
+          await camFrame(r.value);
+        }
+      })();
+    } else {
+      const v = $('#camVideo');
+      const tick = async () => {
+        if (gen !== cam.gen) return;
+        if (v.videoWidth) { try { await camFrame(new VideoFrame(v, { timestamp: Math.round(performance.now() * 1000) })); } catch {} }
+        v.requestVideoFrameCallback(tick);
+      };
+      v.requestVideoFrameCallback(tick);
+    }
+  }
+
+  async function camEncoder(w, h) {
+    if (cam.encoder && cam.encoder.state === 'configured' && cam.encW === w && cam.encH === h) return true;
+    try { cam.encoder && cam.encoder.state !== 'closed' && cam.encoder.close(); } catch {}
+    cam.encoder = null;
+    const br = (QUALITY[cam.opts.quality] || QUALITY.hd)[2];
+    const level = w * h > 1280 * 720 ? '28' : '1f';
+    for (const [id, codec] of [[1, 'avc1.42e0' + level], [3, 'avc1.4d40' + level], [2, 'vp8']]) {
+      const config = { codec, width: w, height: h, bitrate: br, framerate: Math.min(30, cam.opts.fps || 30), latencyMode: 'realtime' };
+      if (id !== 2) config.avc = { format: 'annexb' };
+      try { if (!(await VideoEncoder.isConfigSupported(config)).supported) continue; } catch { continue; }
+      const enc = new VideoEncoder({
+        output: (chunk) => {
+          const ws = S.ws;
+          if (enc !== cam.encoder || !ws || ws.readyState !== 1) return;
+          const buf = new ArrayBuffer(12 + chunk.byteLength);
+          const dv = new DataView(buf);
+          dv.setUint8(0, 4); dv.setUint8(1, chunk.type === 'key' ? 1 : 0); dv.setUint8(2, id);
+          dv.setUint16(4, w, true); dv.setUint16(6, h, true); dv.setUint32(8, Math.round(chunk.timestamp / 1000) >>> 0, true);
+          chunk.copyTo(new Uint8Array(buf, 12));
+          ws.send(buf);
+          cam.sent++;
+        },
+        error: (e) => { console.error('camera encoder', e); if (enc === cam.encoder) { cam.encoder = null; cam.keyNext = true; } },
+      });
+      try { enc.configure(config); } catch { try { enc.close(); } catch {} continue; }
+      cam.encoder = enc; cam.encW = w; cam.encH = h; cam.codec = id; cam.keyNext = true;
+      camReport();
+      return true;
+    }
+    if (!cam.noEncoder) { cam.noEncoder = true; toast('This phone can\'t encode video for the PC', true, 'video-off'); }
+    return false;
+  }
+
+  async function camFrame(f) {
+    try {
+      cam.frames++;
+      const ws = S.ws;
+      if (!cam.want || !ws || ws.readyState !== 1 || cam.encoding) return;
+      const w = f.displayWidth & ~1, h = f.displayHeight & ~1;
+      if (!cam.encoder || cam.encW !== w || cam.encH !== h) {
+        cam.encoding = true;
+        try { if (!(await camEncoder(w, h))) return; } finally { cam.encoding = false; }
+      }
+      // Network or encoder behind: skip this frame instead of building up delay.
+      if (ws.bufferedAmount > 1500000 || cam.encoder.encodeQueueSize > 2) { cam.dropped++; return; }
+      const now = performance.now();
+      const key = cam.keyNext || now - cam.lastKeyAt > 2000;
+      if (key) { cam.keyNext = false; cam.lastKeyAt = now; }
+      cam.encoder.encode(f, { keyFrame: key });
+    } catch (e) { console.error('camera frame', e); }
+    finally { f.close(); }
+  }
+
+  function camUse(m) {
+    const before = cam.want;
+    cam.apps = m.apps || 0;
+    cam.want = !!m.want;
+    if (cam.want && !before) cam.keyNext = true;
+    camShow(); refreshStates();
+  }
+
+  async function camAction(cmd, value) {
+    if (cmd === 'toggle') return cam.on || cam.starting ? camStop(true) : camStart();
+    if (cmd === 'start') return camStart();
+    if (cmd === 'stop') return camStop(true);
+    if (!cam.on) return;
+    const t = cam.track;
+    if (cmd === 'flip') {
+      const facing = cam.facing === 'user' ? 'environment' : 'user';
+      send({ t: 'cam:facing', facing }); // the PC keeps it as the camera to use from now on
+      return camStart({ ...cam.opts, facing });
+    }
+    if (cmd === 'adj') { await camAdjust(value); camAdjRender(); return; }
+    if (cmd === 'adjreset') return camAdjReset();
+    if (cmd === 'focusAt') return value && camFocusAt(+value.x, +value.y);
+    if (cmd === 'grid') { camGrid(value == null ? !cam.grid : !!value); camReport(); return; }
+    try {
+      if (cmd === 'torch') await camApply({ torch: value == null ? !t.getSettings().torch : !!value });
+      if (cmd === 'zoom') await camApply({ zoom: Number(value) });
+    } catch { toast(cmd === 'torch' ? 'This camera has no flashlight' : 'Zoom is not available', true); }
+    camReport(); camShow();
+  }
+
+  // ---------- picture controls: exposure, focus, white balance, image ----------
+  // Chrome's camera constraints. Each control only shows when this phone's camera offers it.
+  // Settings are saved per camera (front / back) on the phone and come back next time.
+  const ADJ_MODES = ['exposureMode', 'focusMode', 'whiteBalanceMode'];
+  const ADJ_RANGES = ['exposureCompensation', 'exposureTime', 'iso', 'focusDistance', 'colorTemperature', 'brightness', 'contrast', 'saturation', 'sharpness'];
+  const ADJ_MANUAL = { exposureTime: 'exposureMode', iso: 'exposureMode', focusDistance: 'focusMode', colorTemperature: 'whiteBalanceMode' };
+  const ADJ_MODE_NAME = { continuous: 'Auto', manual: 'Manual', 'single-shot': 'Locked' };
+  const camCaps = () => { try { return (cam.track && cam.track.getCapabilities && cam.track.getCapabilities()) || {}; } catch { return {}; } };
+  // Some phones (Chrome on Android) report a manual mode as "none": show it as manual.
+  const camSettings = () => {
+    let s = {};
+    try { s = { ...((cam.track && cam.track.getSettings()) || {}) }; } catch { return {}; }
+    const caps = camCaps();
+    for (const k of ADJ_MODES) if (s[k] === 'none' && Array.isArray(caps[k]) && caps[k].includes('manual')) s[k] = 'manual';
+    return s;
+  };
+  const canFocusAt = () => { try { return !!navigator.mediaDevices.getSupportedConstraints().pointsOfInterest; } catch { return false; } };
+  const ADJ_FMT = {
+    exposureTime: (v) => { const s = v / 10000; return !(s > 0) ? '\u2013' : s >= 1 ? s.toFixed(1) + ' s' : '1/' + Math.round(1 / s); }, // 100 \u00b5s units
+    iso: (v) => String(Math.round(v)),
+    exposureCompensation: (v) => (v > 0 ? '+' : '') + (+v).toFixed(1) + ' EV',
+    colorTemperature: (v) => Math.round(v) + ' K',
+    focusDistance: (v) => (+v).toFixed(2),
+  };
+  const adjFmt = (k, v) => (v == null ? '\u2013' : (ADJ_FMT[k] || ((x) => String(Math.round(x * 10) / 10)))(v));
+
+  function camAdjInfo() {
+    const caps = camCaps(), set = camSettings(), c = {}, s = {};
+    for (const k of ADJ_MODES) if (Array.isArray(caps[k]) && caps[k].some((m) => m !== 'none') && caps[k].length > 1) { c[k] = caps[k].filter((m) => ADJ_MODE_NAME[m]); s[k] = set[k]; }
+    for (const k of ADJ_RANGES) if (caps[k] && caps[k].max > caps[k].min) { c[k] = { min: caps[k].min, max: caps[k].max, step: caps[k].step || 0 }; s[k] = set[k]; }
+    // Shutter: 1/8 s at the slowest (slower only drops the frame rate), on a log scale.
+    if (c.exposureTime) { c.exposureTime.min = Math.max(c.exposureTime.min, 1); c.exposureTime.max = Math.max(c.exposureTime.min * 2, Math.min(c.exposureTime.max, 1250)); c.exposureTime.log = true; }
+    return { caps: c, set: s, focusAt: canFocusAt() };
+  }
+
+  // patch: any of the keys above. A manual value (shutter, ISO, focus distance, colour temperature) switches its mode to manual.
+  async function camAdjust(patch, save = true) {
+    const t = cam.track;
+    if (!t || !patch) return;
+    const caps = camCaps(), set = camSettings(), c = { ...patch };
+    for (const [k, mode] of Object.entries(ADJ_MANUAL)) if (k in c && Array.isArray(caps[mode]) && caps[mode].includes('manual')) c[mode] = 'manual';
+    // Going manual keeps today's values so the picture doesn't jump.
+    if (c.exposureMode === 'manual') for (const k of ['exposureTime', 'iso']) if (!(k in c) && caps[k] && set[k] != null) c[k] = set[k];
+    if (c.focusMode === 'manual' && !('focusDistance' in c) && caps.focusDistance && set.focusDistance != null) c.focusDistance = set.focusDistance;
+    if (c.whiteBalanceMode === 'manual' && !('colorTemperature' in c) && caps.colorTemperature && set.colorTemperature != null) c.colorTemperature = set.colorTemperature;
+    for (const k of ADJ_RANGES) if (k in c) { const r = caps[k]; if (!r || !isFinite(+c[k])) delete c[k]; else c[k] = Math.min(r.max, Math.max(r.min, +c[k])); }
+    for (const k of ADJ_MODES) if (k in c && !(Array.isArray(caps[k]) && caps[k].includes(c[k]))) delete c[k];
+    for (const k of Object.keys(c)) if (k !== 'pointsOfInterest' && !ADJ_MODES.includes(k) && !ADJ_RANGES.includes(k)) delete c[k];
+    if (!Object.keys(c).length) return;
+    // Chrome on Android can't leave manual white balance on a running camera: restart it (about a second),
+    // it comes back with the other saved settings.
+    const wbBack = c.whiteBalanceMode === 'continuous' && set.whiteBalanceMode === 'manual';
+    const key = 'pdCamAdj:' + cam.facing;
+    if (save || wbBack) {
+      let s = {};
+      try { s = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch {}
+      if (save) Object.assign(s, c);
+      delete s.pointsOfInterest;
+      if (s.focusMode === 'single-shot') delete s.focusMode;
+      if (s.exposureMode === 'continuous') { delete s.exposureTime; delete s.iso; }
+      if (s.focusMode === 'continuous') delete s.focusDistance;
+      if (wbBack || s.whiteBalanceMode === 'continuous') { delete s.whiteBalanceMode; delete s.colorTemperature; }
+      try { localStorage.setItem(key, JSON.stringify(s)); } catch {}
+    }
+    if (wbBack) { await camStart({ ...cam.opts, restart: true }); return; }
+    try { await camApply(c); } catch (e) { console.warn('camera adjust', e); }
+    clearTimeout(cam.adjRepT);
+    cam.adjRepT = setTimeout(() => camReport(), 150);
+  }
+
+  // applyConstraints replaces every constraint, so always send the whole set:
+  // resolution + frame rate, zoom, torch and every picture setting made so far.
+  async function camApply(patch) {
+    const t = cam.track;
+    if (!t) return;
+    const next = { ...(cam.cons || {}), ...patch };
+    // Back to auto: forget that mode's manual values.
+    if (patch.exposureMode && patch.exposureMode !== 'manual') { delete next.exposureTime; delete next.iso; }
+    if (patch.focusMode && patch.focusMode !== 'manual') delete next.focusDistance;
+    if (patch.whiteBalanceMode && patch.whiteBalanceMode !== 'manual') delete next.colorTemperature;
+    if (patch.focusMode === 'manual' || patch.exposureMode) delete next.pointsOfInterest; // a new mode forgets the tapped spot
+    await t.applyConstraints({ ...(cam.base || {}), advanced: [next] });
+    if (next.focusMode === 'single-shot') delete next.focusMode;
+    cam.cons = next;
+  }
+
+  async function camAdjReset() {
+    try { localStorage.removeItem('pdCamAdj:' + cam.facing); } catch {}
+    const caps = camCaps(), d = cam.adjDefaults || {}, c = {};
+    for (const k of ADJ_MODES) if (Array.isArray(caps[k])) c[k] = caps[k].includes('continuous') ? 'continuous' : d[k];
+    for (const k of ['exposureCompensation', 'brightness', 'contrast', 'saturation', 'sharpness']) if (d[k] != null) c[k] = d[k];
+    if (caps.exposureCompensation && c.exposureCompensation == null) c.exposureCompensation = 0;
+    await camAdjust(c, false);
+    camAdjRender();
+    toast('Camera back to automatic', false, 'rotate-ccw');
+  }
+
+  // Tap to focus (and meter the light) on a point. x, y: 0..1 in the camera's own picture.
+  async function camFocusAt(x, y, px, py) {
+    if (!cam.on || !canFocusAt() || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
+    // Autofocus around that point (and meter the light there). "single-shot" (focus once and lock) is
+    // accepted but ignored by Chrome on many Android phones, so keep focusing continuously on the spot.
+    const caps = camCaps(), c = { pointsOfInterest: [{ x, y }] };
+    if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) c.focusMode = 'continuous';
+    if (px == null) { // from the PC: show the ring where that point is on this screen
+      const r = camVideoRect();
+      if (r) { px = r.x + (cam.facing === 'user' ? 1 - x : x) * r.w; py = r.y + y * r.h; }
+    }
+    if (px != null) {
+      const ring = h('div', { class: 'camring', style: { left: px + 'px', top: py + 'px' } });
+      $('#cam').append(ring);
+      setTimeout(() => ring.remove(), 1600);
+    }
+    await camAdjust(c, false);
+    if (cam.adjOpen) camAdjRender();
+  }
+  // Where the picture sits on the screen (the video is letterboxed to fit).
+  function camVideoRect() {
+    const v = $('#camVideo');
+    if (!v || !v.videoWidth) return null;
+    const r = v.getBoundingClientRect(), sc = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+    const w = v.videoWidth * sc, hh = v.videoHeight * sc;
+    return { x: r.left + (r.width - w) / 2, y: r.top + (r.height - hh) / 2, w, h: hh };
+  }
+  $('#camVideo').addEventListener('click', (e) => {
+    if (!cam.on || cam.dim) return;
+    if (cam.adjOpen) { cam.adjOpen = false; camAdjRender(); camShow(); return; } // first tap closes the settings
+    const r = camVideoRect();
+    if (!r) return;
+    let x = (e.clientX - r.x) / r.w;
+    const y = (e.clientY - r.y) / r.h;
+    if (cam.facing === 'user') x = 1 - x; // the selfie view is mirrored on screen
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    if (!canFocusAt() || !camCaps().focusMode) { toast('This camera has fixed focus', true); return; }
+    camFocusAt(x, y, e.clientX, e.clientY);
+  });
+
+  // Rule-of-thirds grid over the picture, on the phone only (not sent to the PC).
+  function camGrid(on) {
+    cam.grid = !!on;
+    try { localStorage.setItem('pdCamGrid', cam.grid ? '1' : ''); } catch {}
+    let g = $('#camGrid');
+    if (!g) { g = h('div', { id: 'camGrid' }); $('#camVideo').after(g); }
+    g.hidden = !cam.grid;
+    camGridPlace();
+  }
+  function camGridPlace() {
+    const g = $('#camGrid'), r = camVideoRect();
+    if (!g || !r) return;
+    const box = $('#cam').getBoundingClientRect();
+    Object.assign(g.style, { left: r.x - box.left + 'px', top: r.y - box.top + 'px', width: r.w + 'px', height: r.h + 'px' });
+  }
+  try { cam.grid = !!localStorage.getItem('pdCamGrid'); } catch {}
+  addEventListener('resize', () => setTimeout(camGridPlace, 100));
+
+  // The settings sheet on the phone.
+  function camAdjRender() {
+    let p = $('#camAdj');
+    $('#cam').classList.toggle('adjopen', !!(cam.adjOpen && cam.on));
+    if (!cam.adjOpen || !cam.on) { if (p) p.hidden = true; return; }
+    if (!p) {
+      p = h('div', { id: 'camAdj' });
+      ['pointerdown', 'click'].forEach((ev) => p.addEventListener(ev, (e) => { e.stopPropagation(); cam.lastTouch = Date.now(); }));
+      $('#cam').append(p);
+    }
+    p.hidden = false;
+    const { caps: c, set: s, focusAt } = camAdjInfo();
+    const timers = {};
+    const modes = (k) => c[k] ? h('div', { class: 'adjseg' }, ...c[k].filter((m) => m !== 'single-shot' || s[k] === m).map((m) => h('button', {
+      class: s[k] === m ? 'on' : '', onclick: async () => { await camAdjust({ [k]: m }); camAdjRender(); } }, ADJ_MODE_NAME[m]))) : null;
+    const slider = (k, label) => {
+      const r = c[k];
+      if (!r) return null;
+      const val = Math.min(r.max, Math.max(r.min, s[k] != null ? s[k] : r.min));
+      // log sliders run 0..1000 and map onto min..max
+      const toV = (p) => r.log ? r.min * Math.pow(r.max / r.min, p / 1000) : p;
+      const toP = (v) => r.log ? Math.round(1000 * Math.log(v / r.min) / Math.log(r.max / r.min)) : v;
+      const out = h('output', null, adjFmt(k, val));
+      const inp = r.log ? h('input', { type: 'range', min: 0, max: 1000, step: 1, value: toP(val) })
+        : h('input', { type: 'range', min: r.min, max: r.max, step: r.step || (r.max - r.min) / 100, value: val });
+      inp.addEventListener('input', () => {
+        const v = toV(+inp.value);
+        out.textContent = adjFmt(k, v);
+        clearTimeout(timers[k]);
+        timers[k] = setTimeout(() => camAdjust({ [k]: v }), 60);
+      });
+      return h('label', { class: 'adjrow' }, h('span', null, label), inp, out);
+    };
+    const sec = (icon, title, ...kids) => { kids = kids.flat().filter(Boolean); return kids.length ? h('div', { class: 'adjsec' }, h('h4', null, ic(icon), title), ...kids) : null; };
+    const expManual = s.exposureMode === 'manual' || !c.exposureMode;
+    const parts = [
+      sec('sun', 'Exposure', modes('exposureMode'), expManual ? [slider('exposureTime', 'Shutter'), slider('iso', 'ISO')] : null,
+        !expManual || !c.exposureTime ? slider('exposureCompensation', 'Brightness') : null),
+      sec('focus', 'Focus', modes('focusMode'), s.focusMode === 'manual' ? slider('focusDistance', 'Distance') : null,
+        focusAt && c.focusMode ? h('small', null, 'Tap the picture to focus on that spot.') : null),
+      sec('thermometer', 'White balance', modes('whiteBalanceMode'), s.whiteBalanceMode === 'manual' || !c.whiteBalanceMode ? slider('colorTemperature', 'Warmth') : null),
+      sec('sliders-horizontal', 'Image', slider('brightness', 'Brightness'), slider('contrast', 'Contrast'), slider('saturation', 'Colour'), slider('sharpness', 'Sharpness')),
+    ].filter(Boolean);
+    p.replaceChildren(
+      h('div', { class: 'adjhead' }, h('b', null, 'Picture'), h('button', { class: 'x', 'aria-label': 'Close', onclick: () => { cam.adjOpen = false; camAdjRender(); camShow(); } }, ic('x'))),
+      ...(parts.length ? parts : [h('small', null, 'This camera doesn\u2019t offer manual controls in Chrome.')]),
+      h('div', { class: 'adjfoot' },
+        h('button', { class: cam.grid ? 'on' : '', onclick: () => { camGrid(!cam.grid); camReport(); camAdjRender(); } }, ic('grid-3x3'), 'Grid'),
+        parts.length ? h('button', { onclick: () => camAdjReset() }, ic('rotate-ccw'), 'All auto') : null));
+  }
+
+  // The camera screen (with the deck hidden behind it).
+  function camShow(starting) {
+    const el = $('#cam');
+    const visible = (cam.on || cam.starting) && cam.view;
+    el.hidden = !visible;
+    el.classList.toggle('selfie', cam.facing === 'user');
+    updateHud();
+    if (!visible) { cam.adjOpen = false; camAdjRender(); return; }
+    camGrid(cam.grid);
+    const st = $('#camStatus');
+    const live = cam.on && cam.apps > 0;
+    st.className = 'campill' + (live ? ' live' : cam.on ? ' ready' : '');
+    st.replaceChildren(h('i'), starting || (!cam.on ? 'Starting camera\u2026' : live ? 'Live on your PC' + (cam.apps > 1 ? ' \u00b7 ' + cam.apps + ' apps' : '') : 'Ready \u00b7 pick \u201cPhoneDeck Camera\u201d in your video app'));
+    const set = cam.track ? cam.track.getSettings() : {};
+    const portrait = (set.width || 0) && (set.height || 0) > (set.width || 0);
+    const hint = $('#camHint');
+    hint.hidden = !(cam.on && portrait);
+    hint.textContent = 'Turn the phone sideways for a wider picture';
+    let caps = {};
+    try { caps = (cam.track && cam.track.getCapabilities && cam.track.getCapabilities()) || {}; } catch {}
+    const bar = $('#camBar');
+    const btn = (icon, title, fn, cls) => h('button', { class: cls || '', title, 'aria-label': title, onclick: (e) => { e.stopPropagation(); fn(); } }, ic(icon));
+    const zoom = caps.zoom && caps.zoom.max > caps.zoom.min ? h('label', { class: 'zoom', onclick: (e) => e.stopPropagation() }, ic('zoom-in'),
+      h('input', { type: 'range', min: caps.zoom.min, max: caps.zoom.max, step: caps.zoom.step || 0.1, value: set.zoom || caps.zoom.min, oninput: (e) => camAction('zoom', e.target.value) })) : null;
+    bar.replaceChildren(...[
+      btn('layout-grid', 'Back to the deck (camera stays on)', () => { cam.view = false; camShow(); }),
+      btn('switch-camera', 'Switch camera', () => camAction('flip')),
+      caps.torch ? btn('flashlight', 'Flashlight', () => camAction('torch'), set.torch ? 'on' : '') : null,
+      zoom,
+      btn('sliders-horizontal', 'Picture settings: exposure, focus, white balance', () => { cam.adjOpen = !cam.adjOpen; camAdjRender(); camShow(); }, cam.adjOpen ? 'on' : ''),
+      btn('moon', 'Dim the screen', () => camDim(true)),
+      btn('video-off', 'Stop the camera', () => camStop(true), 'stop'),
+    ].filter(Boolean));
+  }
+  function camDim(on) {
+    cam.dim = on;
+    $('#camDim').hidden = !on;
+    cam.lastTouch = Date.now();
+  }
+  $('#camDim').addEventListener('click', () => camDim(false));
+  $('#cam').addEventListener('pointerdown', () => { cam.lastTouch = Date.now(); });
+  // Save battery and heat on long calls: dim after a minute without touches while an app is using it.
+  setInterval(() => { if (cam.on && cam.view && !cam.dim && cam.apps > 0 && Date.now() - cam.lastTouch > 60000) camDim(true); }, 5000);
+  document.addEventListener('visibilitychange', () => {
+    send({ t: 'info', info: { visible: document.visibilityState === 'visible' } }); // the PC starts the camera on a visible tab
+    // Coming back to the page: Chrome may have stopped the camera while it was hidden.
+    if (document.visibilityState === 'visible' && cam.on && cam.track && cam.track.readyState === 'ended') camStart(cam.opts);
+    if (document.visibilityState === 'visible' && cam.on) cam.keyNext = true;
+  });
+  window.pdCamTrack = () => cam.track; // DevTools: inspect the camera track
+  window.pdCam = () => ({ on: cam.on, want: cam.want, apps: cam.apps, frames: cam.frames, sent: cam.sent, dropped: cam.dropped, codec: cam.codec, size: cam.encW + 'x' + cam.encH, facing: cam.facing, buffered: S.ws && S.ws.bufferedAmount });
+
   // ---------- HUD ----------
   function updateHud() {
     const hud = $('#hud');
@@ -802,6 +1264,7 @@
       S.locked && R && R.enabled ? h('span', { class: 'pill' }, ic('lock'), 'Locked') : null,
       S.speakerOn ? h('button', { class: 'pill', 'data-spk': '', onclick: () => (sp.ctx ? stopSpeaker() : startSpeaker()) }, ic(sp.ctx ? 'volume-2' : 'volume-x'), sp.ctx ? 'Speaker' : 'Tap to resume') : null,
       !PREVIEW && S.connected && S.via === 'wifi' ? h('span', { class: 'pill', title: 'Wi-Fi' }, ic('wifi')) : null,
+      (cam.on || cam.starting) && !cam.view ? h('button', { class: 'pill camon', onclick: () => { cam.view = true; camShow(); } }, ic('video'), 'Camera on') : null,
     ].filter(Boolean));
   }
 

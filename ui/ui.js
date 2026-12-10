@@ -131,7 +131,9 @@
     { type: 'timer', name: 'Timer', icon: 'timer' },
     { type: 'stopwatch', name: 'Stopwatch', icon: 'watch' },
     { type: 'counter', name: 'Counter', icon: 'hash' },
+    { type: 'camera', name: 'Phone camera', icon: 'video' },
   ];
+  const CAMERA = { toggle: ['Phone camera on / off', 'video'], start: ['Start phone camera', 'video'], stop: ['Stop phone camera', 'video-off'], flip: ['Switch phone camera', 'switch-camera'] };
   // Actions a scene step can't be (they only make sense as a button on the phone).
   const PHONE_ONLY = ['folder', 'page', 'timer', 'stopwatch', 'counter'];
   const WINDOW = {
@@ -187,6 +189,7 @@
       case 'stopwatch': return { label: 'Stopwatch', icon: 'watch' };
       case 'counter': return { label: 'Counter', icon: 'hash' };
       case 'wait': return { label: 'Wait ' + (a.seconds || 1) + ' s', icon: 'hourglass' };
+      case 'camera': return CAMERA[a.cmd] && { label: a.cmd === 'toggle' ? 'Webcam' : CAMERA[a.cmd][0], icon: CAMERA[a.cmd][1] };
     }
     return null;
   }
@@ -208,7 +211,7 @@
   function renderAll() { renderNav(); renderTop(); renderStage(); renderInspector(); renderPanel(); }
 
   // ---------- nav ----------
-  const NAV = [['deck', 'Deck', 'layout-grid'], ['scenes', 'Scenes', 'layers'], ['look', 'Look', 'palette'], ['connect', 'Connect phone', 'smartphone'], ['integrations', 'Integrations', 'plug'], ['settings', 'Settings', 'settings']];
+  const NAV = [['deck', 'Deck', 'layout-grid'], ['scenes', 'Scenes', 'layers'], ['look', 'Look', 'palette'], ['connect', 'Connect phone', 'smartphone'], ['camera', 'Camera', 'video'], ['integrations', 'Integrations', 'plug'], ['settings', 'Settings', 'settings']];
   function renderNav() {
     $('#navItems').replaceChildren(...NAV.map(([id, name, icon]) => h('button', { class: 'navbtn' + (U.view === id ? ' on' : ''), onclick: () => setView(id) }, ic(icon), name)));
     const S = U.state;
@@ -223,6 +226,7 @@
       U.cfg.obs.enabled ? h('div', { class: 'row' }, h('span', { class: 'dot ' + (obsS.connected ? 'ok' : 'bad') }), obsS.connected ? 'OBS connected' : 'OBS: ' + (obsS.error || 'connecting…')) : null));
   }
   function setView(v) {
+    if ((v === 'camera') !== (U.view === 'camera')) pd.camPreview(v === 'camera');
     U.view = v;
     $('#shell').classList.toggle('wide', !['deck', 'look'].includes(v));
     renderAll();
@@ -242,7 +246,7 @@
       const ur = $('#undoRedo');
       if (ur) { ur.children[0].disabled = !U.undo.length; ur.children[1].disabled = !U.redo.length; }
     } else {
-      const titles = { scenes: ['Scenes', 'One button opens your apps, terminals and websites, and puts every window where you want it'], connect: ['Connect your phone', 'USB cable or Wi-Fi: pick whichever is easier'], integrations: ['Integrations', 'Weather, OBS Studio and screen mirroring'], settings: ['Settings', 'Startup, speaker and app options'] };
+      const titles = { scenes: ['Scenes', 'One button opens your apps, terminals and websites, and puts every window where you want it'], connect: ['Connect your phone', 'USB cable or Wi-Fi: pick whichever is easier'], camera: ['Phone as webcam', 'Use your phone\'s camera in Zoom, Google Meet, Teams, Discord, OBS and every other video app'], integrations: ['Integrations', 'Weather, OBS Studio and screen mirroring'], settings: ['Settings', 'Startup, speaker and app options'] };
       const [t, s] = titles[U.view];
       top.replaceChildren(h('div', null, h('h1', null, t), h('div', { class: 'sub' }, s)));
     }
@@ -374,6 +378,8 @@
     const out = h('output', null, fmt(value));
     const inp = h('input', { type: 'range', min, max, step, value });
     inp.addEventListener('input', () => { out.textContent = fmt(+inp.value); onInput(+inp.value); });
+    // Let go: stop holding back live updates of the panel (the Camera tab waits while a slider is held).
+    inp.addEventListener('change', () => setTimeout(() => { if (document.activeElement === inp && U.view === 'camera') { inp.blur(); camRefresh(); } }, 400));
     return h('div', { class: 'range' }, inp, out);
   }
   function stepper(value, min, max, onSet) {
@@ -536,6 +542,7 @@
       case 'timer': return { type, seconds: 300 };
       case 'counter': return { type, start: 0, step: 1 };
       case 'wait': return { type, seconds: 2 };
+      case 'camera': return { type, cmd: 'toggle' };
       default: return { type };
     }
   }
@@ -671,6 +678,11 @@
           field('Start at', stepper(Number(a.start) || 0, -999, 9999, (v) => { setA({ start: v }); rerender(); })),
           field('Each tap adds', stepper(Number(a.step) || 1, -100, 100, (v) => { setA({ step: v }); rerender(); }))));
         box.append(h('div', { class: 'help' }, 'Press and hold to reset. Handy for deaths, wins, people counted, push-ups…'));
+        break;
+      case 'camera':
+        box.append(field('Action', select(Object.entries(CAMERA).map(([k, v]) => [k, v[0]]), a.cmd || 'toggle', (v) => { setA({ cmd: v }); rerender(); })));
+        box.append(h('div', { class: 'help', style: { marginTop: '8px' } }, 'Uses the phone you tap it on as the PC\'s webcam (“PhoneDeck Camera”). Set it up in the ',
+          h('a', { href: '#', style: { color: '#fff' }, onclick: (e) => { e.preventDefault(); setView('camera'); } }, 'Camera'), ' tab.'));
         break;
       case 'wait':
         box.append(field('Wait', stepper(Number(a.seconds) || 1, 1, 120, (v) => { setA({ seconds: v }); rerender(); }), 'Seconds to pause before the next step.'));
@@ -1053,6 +1065,7 @@
     const panel = $('#panel');
     if (U.view === 'scenes') panel.replaceChildren(scenesPanel());
     else if (U.view === 'connect') panel.replaceChildren(connectPanel());
+    else if (U.view === 'camera') panel.replaceChildren(cameraPanel());
     else if (U.view === 'integrations') panel.replaceChildren(integrationsPanel());
     else if (U.view === 'settings') panel.replaceChildren(settingsPanel());
   }
@@ -1124,6 +1137,143 @@
     if (/RMX1901/i.test(model)) return 'realme X';
     // Newer Chrome hides the model and sends just "K".
     return model === 'K' ? 'Android phone' : model;
+  }
+
+  // ---------- phone as webcam ----------
+  // The preview picture is one <img> kept across re-renders so it doesn't flicker.
+  const camImg = h('img', { class: 'camprev-img', alt: '', title: 'Click to focus here' });
+  // Click the preview to focus there: map the 1280x720 picture back to the phone camera's own picture.
+  camImg.addEventListener('click', async (e) => {
+    const ph = U.state.camera && U.state.camera.phone, set = U.cfg.camera;
+    if (!ph || !ph.w || !ph.h || !(ph.adj && ph.adj.focusAt && ph.adj.caps && ph.adj.caps.focusMode)) return; // fixed-focus camera: nothing to do
+    const r = camImg.getBoundingClientRect();
+    let X = (e.clientX - r.left) / r.width * 1280, Y = (e.clientY - r.top) / r.height * 720;
+    if (set.mirror) X = 1280 - X;
+    const landscape = ph.w >= ph.h;
+    const sc = landscape || set.fit === 'cover' ? Math.max(1280 / ph.w, 720 / ph.h) : Math.min(1280 / ph.w, 720 / ph.h);
+    const x = (X - (1280 - ph.w * sc) / 2) / (ph.w * sc), y = (Y - (720 - ph.h * sc) / 2) / (ph.h * sc);
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    const dot = h('span', { class: 'camprev-ring', style: { left: e.clientX - r.left + 'px', top: e.clientY - r.top + 'px' } });
+    camImg.parentNode.append(dot); setTimeout(() => dot.remove(), 1200);
+    const res = await pd.camCommand('focusAt', { x, y });
+    if (!res.ok) toast(res.error, true);
+  });
+  // Redraw the Camera tab when its state changed since it was last drawn (not while a slider is being dragged).
+  function camRefresh() {
+    if (U.view !== 'camera' || JSON.stringify(U.state.camera) === U.camDrawn) return;
+    if (document.activeElement && document.activeElement.closest('#panel input')) return;
+    renderPanel();
+  }
+  function cameraPanel() {
+    U.camDrawn = JSON.stringify(U.state.camera);
+    const C = U.state.camera || {};
+    const D = C.driver || {};
+    const set = U.cfg.camera;
+    const ph = C.phone;
+    const setC = (patch) => { commit((c) => { Object.assign(c.camera, patch); }); renderPanel(); };
+    const cmd = async (c, v) => { const r = await pd.camCommand(c, v); if (!r.ok) toast(r.error, true); };
+
+    // 1. the driver
+    let drv;
+    if (!D.supported) drv = h('div', { class: 'note' }, ic('triangle-alert'), h('div', null, 'The PhoneDeck Camera needs Windows 11.'));
+    else if (!D.shipped) drv = h('div', { class: 'note' }, ic('triangle-alert'), h('div', null, 'This copy of PhoneDeck was built without the camera driver.'));
+    else if (!D.installed || !D.upToDate) drv = [
+      h('p', null, D.installed ? 'A newer version of the camera driver comes with this PhoneDeck.' : 'Install it once. Windows asks for permission (“Yes” on the admin prompt) because cameras are shared by every app on the PC.'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn primary', disabled: D.busy, onclick: async () => {
+        const r = await pd.camInstall();
+        r.ok ? toast('PhoneDeck Camera installed') : toast(r.error, true);
+      } }, ic('download'), D.busy ? 'Installing…' : D.installed ? 'Update the camera' : 'Install PhoneDeck Camera')),
+    ];
+    else drv = [
+      h('div', { class: 'devrow', style: { marginTop: '6px' } }, ic('webcam'), h('div', { class: 't' }, h('b', null, 'PhoneDeck Camera'),
+        h('small', null, !set.enabled ? 'Turned off' : D.host === 'ready' ? (D.inUse ? 'In use by ' + D.inUse + (D.inUse > 1 ? ' apps' : ' app') + ' right now' : 'Ready: pick it as the camera in your video app') : D.host === 'error' ? 'Could not start (' + (D.hostError || 'error') + ')' : 'Starting…')),
+        h('span', { class: 'chip ' + (!set.enabled ? '' : D.host === 'ready' ? 'ok' : D.host === 'error' ? 'bad' : 'warn') }, !set.enabled ? 'Off' : D.host === 'ready' ? (D.inUse ? 'Live' : 'Ready') : D.host === 'error' ? 'Error' : '…')),
+      toggle(set.enabled, 'Show “PhoneDeck Camera” in apps', 'Turn off to hide it from the camera list', (v) => setC({ enabled: v })),
+    ];
+    const driver = h('div', { class: 'card' }, h('h3', null, ic('webcam'), 'PhoneDeck Camera'), drv);
+
+    // 2. live preview + controls
+    const capable = C.capable || [];
+    let phoneLine;
+    if (ph) phoneLine = h('div', { class: 'help' }, (ph.error ? ph.error : 'Phone camera on' + (ph.w ? ' · ' + ph.w + '×' + ph.h : '') + ' · ' + (ph.facing === 'environment' ? 'back camera' : 'front camera') + ' · ' + (ph.via === 'usb' ? 'USB' : 'Wi-Fi')));
+    else if (capable.length) phoneLine = h('div', { class: 'help' }, set.autoStart ? 'Your phone camera starts by itself when an app opens “PhoneDeck Camera”. Or start it now:' : 'Start it here or with the Camera button on the phone.');
+    else if (C.wifiOnly) phoneLine = h('div', { class: 'note' }, ic('usb'), h('div', null, 'Your phone is connected over Wi-Fi. Chrome only lets a web page use the camera over a secure connection, so plug the phone in with a USB cable for the camera.'));
+    else phoneLine = h('div', { class: 'note info' }, ic('smartphone'), h('div', null, 'Connect your phone with a USB cable (see ', h('a', { href: '#', style: { color: '#fff' }, onclick: (e) => { e.preventDefault(); setView('connect'); } }, 'Connect phone'), ').'));
+    const caps = (ph && ph.caps) || {};
+    const preview = h('div', { class: 'card' }, h('h3', null, ic('video'), 'Preview', ph && D.inUse ? h('span', { class: 'chip bad', style: { marginLeft: 'auto' } }, '● Live') : null),
+      h('div', { class: 'camprev' + (ph ? ' on' : '') }, ph ? camImg : h('div', { class: 'camprev-off' }, ic('video-off'), h('span', null, 'Phone camera is off'))),
+      phoneLine,
+      h('div', { class: 'btns', style: { marginTop: '10px' } },
+        ph ? h('button', { class: 'btn', onclick: () => cmd('stop') }, ic('video-off'), 'Stop') : h('button', { class: 'btn primary', disabled: !capable.length, onclick: () => cmd('start') }, ic('video'), 'Start phone camera'),
+        ph ? h('button', { class: 'btn', onclick: () => cmd('flip') }, ic('switch-camera'), 'Switch camera') : null,
+        ph && caps.torch ? h('button', { class: 'btn' + (ph.torch ? ' primary' : ''), onclick: () => cmd('torch') }, ic('flashlight'), 'Flashlight') : null),
+      ph && caps.zoom && caps.zoom.max > caps.zoom.min ? field('Zoom', range(caps.zoom.min, caps.zoom.max, caps.zoom.step || 0.1, ph.zoom || caps.zoom.min, (v) => v.toFixed(1) + '×', (v) => { clearTimeout(U.zoomT); U.zoomT = setTimeout(() => cmd('zoom', v), 120); })) : null);
+
+    // 2b. exposure, focus, white balance, image: what this phone's camera offers
+    let adjCard = null;
+    const A = ph && ph.adj;
+    if (A) {
+      const c = A.caps || {}, s = A.set || {};
+      U.adjT = U.adjT || {};
+      const adj = (patch) => cmd('adj', patch);
+      const MODE = { continuous: 'Auto', manual: 'Manual', 'single-shot': 'Locked' };
+      const FMT = {
+        exposureTime: (v) => { const t = v / 10000; return !(t > 0) ? '–' : t >= 1 ? t.toFixed(1) + ' s' : '1/' + Math.round(1 / t) + ' s'; },
+        iso: (v) => 'ISO ' + Math.round(v),
+        exposureCompensation: (v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' EV',
+        colorTemperature: (v) => Math.round(v) + ' K',
+        focusDistance: (v) => v.toFixed(2),
+      };
+      const modes = (k) => c[k] ? seg(c[k].filter((m) => m !== 'single-shot' || s[k] === m).map((m) => [m, MODE[m]]), s[k], (v) => adj({ [k]: v })) : null;
+      const slider = (k, label, help) => {
+        const r = c[k];
+        if (!r) return null;
+        const fmt = FMT[k] || ((v) => String(Math.round(v * 10) / 10));
+        const send = (v) => { clearTimeout(U.adjT[k]); U.adjT[k] = setTimeout(() => adj({ [k]: v }), 80); };
+        const val = Math.min(r.max, Math.max(r.min, s[k] != null ? s[k] : r.min));
+        if (r.log) { // 0..1000 on a log scale (shutter)
+          const toV = (p) => r.min * Math.pow(r.max / r.min, p / 1000);
+          return field(label, range(0, 1000, 1, Math.round(1000 * Math.log(val / r.min) / Math.log(r.max / r.min)), (p) => fmt(toV(p)), (p) => send(toV(p))), help);
+        }
+        return field(label, range(r.min, r.max, r.step || (r.max - r.min) / 100, val, fmt, send), help);
+      };
+      const expManual = s.exposureMode === 'manual' || !c.exposureMode;
+      const rows = [
+        c.exposureMode ? field('Exposure', modes('exposureMode'), expManual ? 'You set the shutter and ISO. Faster shutter = less blur but darker.' : 'The phone sets the light by itself.') : null,
+        expManual ? [slider('exposureTime', 'Shutter'), slider('iso', 'ISO')] : null,
+        !expManual || !c.exposureTime ? slider('exposureCompensation', 'Exposure brightness') : null,
+        c.focusMode ? field('Focus', modes('focusMode'), A.focusAt ? 'Click the preview (or tap the phone screen) to focus on that spot.' : null) : null,
+        s.focusMode === 'manual' ? slider('focusDistance', 'Focus distance') : null, // fixed-focus lenses (most selfie cameras) have no manual focus
+        c.whiteBalanceMode ? field('White balance', modes('whiteBalanceMode')) : null,
+        s.whiteBalanceMode === 'manual' || !c.whiteBalanceMode ? slider('colorTemperature', 'Colour temperature', 'Lower = warmer (orange), higher = cooler (blue).') : null,
+        slider('brightness', 'Brightness'), slider('contrast', 'Contrast'), slider('saturation', 'Colour (saturation)'), slider('sharpness', 'Sharpness'),
+      ].flat().filter(Boolean);
+      adjCard = h('div', { class: 'card' }, h('h3', null, ic('aperture'), 'Camera controls'),
+        rows.length ? rows : h('p', null, 'This phone camera doesn’t offer manual controls in Chrome.'),
+        toggle(!!ph.grid, 'Framing grid on the phone', 'Thirds lines on the phone screen to line up the shot (not shown in the video)', (v) => cmd('grid', v)),
+        rows.length ? h('div', { class: 'btns', style: { marginTop: '10px' } }, h('button', { class: 'btn', onclick: () => cmd('adjreset') }, ic('rotate-ccw'), 'Everything back to auto')) : null,
+        h('div', { class: 'help' }, 'Saved on the phone for the ' + (ph.facing === 'environment' ? 'back' : 'front') + ' camera; the other camera keeps its own.'));
+    }
+
+    // 3. settings
+    const opts = h('div', { class: 'card' }, h('h3', null, ic('sliders-horizontal'), 'Picture'),
+      toggle(set.autoStart, 'Start the phone camera automatically', 'When Zoom, Meet, Teams… open “PhoneDeck Camera”, and stop it again when they close it', (v) => setC({ autoStart: v })),
+      field('Camera', seg([['user', 'Front (selfie)', 'smile'], ['environment', 'Back (better)', 'camera']], set.facing, (v) => setC({ facing: v }))),
+      field('Phone held upright', seg([['contain', 'Show everything'], ['cover', 'Fill (crop)']], set.fit, (v) => setC({ fit: v })), 'Turn the phone sideways for a full wide picture. Upright, “Show everything” adds soft blurred sides.'),
+      field('Quality', seg([['sd', 'Light'], ['hd', 'HD'], ['fhd', 'Full HD']], set.quality, (v) => setC({ quality: v })), 'The camera always sends 1280 × 720. Full HD from the phone gives a slightly sharper picture but uses more battery.'),
+      toggle(!!set.mirror, 'Mirror the picture', 'Video apps already mirror your own view, so leave this off unless text looks backwards to others', (v) => setC({ mirror: v })));
+
+    const how = h('div', { class: 'card' }, h('h3', null, ic('help-circle'), 'How to use it'),
+      h('ol', { class: 'steps' },
+        h('li', null, h('span', null, 'Plug the phone in with USB so the deck opens on it.')),
+        h('li', null, h('span', null, 'In Zoom, Google Meet, Teams, Discord or OBS pick ', h('b', null, 'PhoneDeck Camera'), ' as the camera. Some apps list it as “PhoneDeck Camera (Windows Virtual Camera)”.')),
+        h('li', null, h('span', null, 'The phone camera starts by itself. The first time, Chrome on the phone asks to allow the camera: tap ', h('b', null, 'Allow'), '.')),
+        h('li', null, h('span', null, 'Put the phone on a stand, sideways, back camera towards you for the best picture. The phone screen dims after a minute to save battery.'))),
+      D.installed ? h('div', { class: 'btns', style: { marginTop: '10px' } }, h('button', { class: 'btn sm', disabled: D.busy, onclick: async () => {
+        const r = await pd.camUninstall();
+        r.ok ? toast('PhoneDeck Camera removed') : toast(r.error, true);
+      } }, ic('trash-2'), 'Remove the camera driver')) : null);
+    return h('div', { class: 'cards' }, driver, preview, adjCard, opts, how);
   }
 
   function integrationsPanel() {
@@ -1530,6 +1680,7 @@
       U.state = s;
       if (external) { U.cfg = clone(s.config); afterExternal(); return; }
       renderNav();
+      camRefresh();
       if (U.view === 'connect') { if (!qrCache.url || !qrCache.url.includes(encodeURIComponent(U.cfg.token))) loadQr(); else renderPanel(); }
     });
     try { U.sceneState = await pd.scenesState() || {}; } catch {}
@@ -1537,6 +1688,10 @@
       U.sceneState = st || {};
       if (U.view === 'scenes' && !(document.activeElement && document.activeElement.closest('#panel input, #panel textarea'))) renderPanel();
     });
+    pd.on('cam:frame', (url) => { camImg.src = url; });
+    // No preview frames while the window is hidden in the tray.
+    document.addEventListener('visibilitychange', () => { if (U.view === 'camera') pd.camPreview(document.visibilityState === 'visible'); });
+    pd.on('camera', (c) => { U.state.camera = c; camRefresh(); });
     pd.on('obs', (o) => {
       U.state.obs = o;
       renderNav();

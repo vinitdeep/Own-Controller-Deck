@@ -15,6 +15,7 @@ const weather = require('./src/weather');
 const adb = require('./src/adb');
 const obs = require('./src/obs');
 const scenes = require('./src/scenes');
+const camera = require('./src/camera');
 
 // PHONEDECK_DATA=<folder> runs a separate profile (own settings, own instance), handy for demos and tests.
 if (process.env.PHONEDECK_DATA) app.setPath('userData', path.resolve(process.env.PHONEDECK_DATA));
@@ -41,7 +42,7 @@ let mediaDir = null;
 let iconDir = null;
 
 // ---------- live state shared with phones ----------
-const live = { hw: null, weather: null, np: null, npThumb: null, obs: null, vol: null, devices: [], scenes: {}, toggles: {}, fg: null };
+const live = { hw: null, weather: null, np: null, npThumb: null, obs: null, vol: null, devices: [], scenes: {}, toggles: {}, fg: null, cam: null };
 
 const phones = () => [...server.clients].filter((c) => c.authed && (c.role === 'phone' || c.role === 'preview'));
 const realPhones = () => [...server.clients].filter((c) => c.authed && c.role === 'phone');
@@ -65,7 +66,7 @@ function uiState() {
   return {
     config: c, port, version: app.getVersion(), lanIps: lanIps(), devices: live.devices,
     obs: obs.state(), phones: realPhones().map((p) => ({ id: p.id, via: p.local ? 'usb' : 'wifi', ip: p.ip, info: p.info })),
-    loginItem: loginItemOn(), mediaDir, home: os.homedir(),
+    loginItem: loginItemOn(), mediaDir, home: os.homedir(), camera: camUiState(),
     projectsDir: ['Projects', 'source/repos', 'Documents/GitHub', 'code', 'dev'].map((d) => path.join(os.homedir(), d)).find((d) => fs.existsSync(d)) || os.homedir(),
   };
 }
@@ -78,7 +79,7 @@ function captureNeeds() {
   const speaker = ps.some((p) => p.subs.speaker);
   const spectrum = ps.some((p) => p.subs.spectrum);
   const mirror = ps.some((p) => p.subs.mirror);
-  return { t: 'need', speaker, spectrum, mirror: mirror ? cfg.get().mirror : null };
+  return { t: 'need', speaker, spectrum, mirror: mirror ? cfg.get().mirror : null, cam: camNeed() };
 }
 function updateCapture() {
   const msg = captureNeeds();
@@ -144,6 +145,82 @@ function setVol(v) {
   server.broadcast({ t: 'vol', data: v }, (c) => c.role !== 'capture');
 }
 
+// ---------- phone as webcam ("PhoneDeck Camera") ----------
+// The phone streams H.264 (binary type 4) -> capture window decodes it -> NV12 (type 5)
+// -> src/camera.js -> the driver, which only connects while some app has the camera open.
+let camPreviewOn = false;   // configurator's Camera tab is showing the preview
+let camAuto = false;        // we started the phone camera because an app opened ours
+let camStopTimer = null;
+let camLastUse = 0;
+let camHeld = false;        // the user stopped the phone camera themselves
+const camStreamer = () => realPhones().find((p) => p.cam && p.cam.on) || null;
+// Phones (tabs) that can film, best first: on screen, then USB. A phone can have several PhoneDeck tabs open.
+const camCapable = () => realPhones().filter((p) => p.info && p.info.camera).sort((a, b) => (b.info.visible !== false) - (a.info.visible !== false) || b.local - a.local);
+function camNeed() {
+  const feed = camera.inUse() > 0;
+  if (!camStreamer() || (!feed && !camPreviewOn)) return null;
+  const c = cfg.get().camera;
+  return { feed, preview: camPreviewOn, fit: c.fit === 'cover' ? 'cover' : 'contain', mirror: !!c.mirror };
+}
+function camOpts() { const c = cfg.get().camera; return { facing: c.facing, quality: c.quality, fps: c.fps }; }
+function camUiState() {
+  const s = camStreamer();
+  return {
+    driver: live.cam, settings: cfg.get().camera, previewing: camPreviewOn,
+    phone: s ? { id: s.id, via: s.local ? 'usb' : 'wifi', name: s.info && (s.info.model || ''), ...s.cam } : null,
+    capable: camCapable().map((p) => ({ id: p.id, via: p.local ? 'usb' : 'wifi' })),
+    wifiOnly: realPhones().filter((p) => !(p.info && p.info.camera)).length,
+  };
+}
+function camStatusText() {
+  const s = camStreamer();
+  if (s) return s.cam.error ? 'Phone camera: ' + s.cam.error : 'Starting your phone camera\u2026';
+  const capable = camCapable();
+  if (capable.length && !capable.some((p) => p.info.visible !== false)) return 'Unlock your phone and open PhoneDeck on it';
+  if (capable.length) return cfg.get().camera.autoStart ? 'Starting your phone camera\u2026' : 'Tap \u201cCamera\u201d on your phone to start';
+  if (realPhones().length) return 'Your phone is connected over Wi-Fi. Plug it in with a USB cable to use its camera';
+  return 'Connect your phone with a USB cable and open PhoneDeck on it';
+}
+function camSend(p, msg) { if (p) server.send(p, msg); }
+function camStart(p) {
+  p = p || camStreamer() || camCapable()[0];
+  if (!p) return false;
+  camSend(p, { t: 'cam', on: true, opts: camOpts() });
+  return true;
+}
+function camStop() { const s = camStreamer(); if (s) camSend(s, { t: 'cam', on: false }); camAuto = false; }
+// Something changed (an app opened/closed the camera, a phone came or went, the phone camera started/stopped).
+function camUpdate() {
+  const use = camera.inUse();
+  const c = cfg.get().camera;
+  if (use > 0) {
+    clearTimeout(camStopTimer); camStopTimer = null;
+    const ready = camCapable().filter((p) => p.info.visible !== false);
+    if (!camStreamer() && c.autoStart && !camHeld && ready.length && Date.now() - (camUpdate.tried || 0) > 4000) {
+      camUpdate.tried = Date.now();
+      if (camStart(ready[0])) camAuto = true;
+    }
+  } else if (camAuto && camLastUse > 0 && !camStopTimer) {
+    // The app closed the camera: stop the phone camera too (unless it comes back quickly).
+    camStopTimer = setTimeout(() => { camStopTimer = null; if (camera.inUse() === 0 && camAuto) camStop(); }, 5000);
+  }
+  if (use === 0) camHeld = false;
+  camLastUse = use;
+  camera.setStatus(camStatusText());
+  const s = camStreamer();
+  if (s) camSend(s, { t: 'cam:use', apps: use, want: !!camNeed() }); // want = encode and send frames
+  updateCapture();
+  sendUi('camera', camUiState());
+}
+async function camCommand(cmd, value) {
+  const s = camStreamer();
+  if (cmd === 'start') { if (!camStart()) throw new Error('Connect your phone with a USB cable first'); camAuto = false; camHeld = false; return; }
+  if (cmd === 'stop') { camStop(); return; }
+  if (cmd === 'toggle') { if (s) camStop(); else return camCommand('start'); return; }
+  if (!s) throw new Error('The phone camera is off');
+  camSend(s, { t: 'cam:cmd', cmd, value });
+}
+
 // ---------- find a button anywhere (pages + nested folders) ----------
 function findButton(id) {
   const walk = (list) => {
@@ -160,11 +237,18 @@ function findButton(id) {
 
 async function handleMessage(c, msg, binary) {
   if (binary) {
-    if (c.role !== 'capture') return;
     const kind = binary[0];
+    if (c.role === 'phone') {
+      // Camera packets go to the capture window only while someone needs them.
+      if (kind === 4 && c.cam && c.cam.on && camNeed()) server.sendBinary(binary, (x) => x.role === 'capture', 6 * 1024 * 1024);
+      return;
+    }
+    if (c.role !== 'capture') return;
     if (kind === 1) server.sendBinary(binary, (x) => x.subs.speaker, 256 * 1024);
     else if (kind === 2) server.sendBinary(binary, (x) => x.subs.mirror, 600 * 1024);
     else if (kind === 3) server.sendBinary(binary, (x) => x.subs.spectrum, 64 * 1024);
+    else if (kind === 5) camera.sendFrame(binary.subarray(4));
+    else if (kind === 6) sendUi('cam:frame', 'data:image/jpeg;base64,' + binary.subarray(4).toString('base64'));
     return;
   }
   switch (msg.t) {
@@ -202,8 +286,29 @@ async function handleMessage(c, msg, binary) {
       try { await actions.run({ type: 'media', cmd: msg.cmd }); } catch {}
       break;
     case 'info':
+      if (msg.info && msg.info.visible === true && c.info.visible === false) camUpdate.tried = 0; // came on screen: start now if an app waits
       c.info = { ...c.info, ...msg.info };
       pushUiState();
+      camUpdate();
+      break;
+    case 'cam:state':
+      if (c.role !== 'phone') return;
+      c.cam = { on: !!msg.on, facing: msg.facing, w: msg.w, h: msg.h, codec: msg.codec, error: msg.error || '', caps: msg.caps || {}, torch: !!msg.torch, zoom: msg.zoom, adj: msg.adj || null, grid: !!msg.grid };
+      // Stopped by hand on the phone: don't start it again until the app lets go of the camera.
+      if (!c.cam.on) { camAuto = false; if (msg.user) camHeld = true; }
+      // A background tab declined: let the next try (a visible tab) go ahead right away.
+      if (msg.hidden) { c.info = { ...c.info, visible: false }; camUpdate.tried = 0; }
+      camUpdate();
+      pushUiState();
+      break;
+    case 'cam:facing': // switched camera on the phone or the PC: remember it as the choice
+      if (c.role === 'phone' && (msg.facing === 'user' || msg.facing === 'environment') && cfg.get().camera.facing !== msg.facing) {
+        const cur = cfg.get();
+        cfg.set({ ...cur, camera: { ...cur.camera, facing: msg.facing } }, 'phone');
+      }
+      break;
+    case 'cam:key':
+      if (c.role === 'capture') camSend(camStreamer(), { t: 'cam:key' });
       break;
   }
 }
@@ -231,12 +336,14 @@ function onConnect(c) {
   server.send(c, { t: 'scenes', data: live.scenes });
   server.send(c, { t: 'toggles', data: live.toggles });
   if (live.fg) server.send(c, { t: 'fg', exe: live.fg });
+  if (c.role === 'phone') setTimeout(camUpdate, 300); // an app may be waiting for a camera
   server.send(c, { t: 'server', data: { host: os.hostname(), version: app.getVersion() } });
   updatePollers();
   pushUiState();
 }
 function onDisconnect(c) {
   if (c.role === 'capture') return;
+  if (c.role === 'phone') camUpdate();
   updatePollers();
   updateCapture();
   pushUiState();
@@ -426,10 +533,15 @@ function registerIpc() {
   ipcMain.handle('login:set', (_e, on) => setLoginItem(on));
   ipcMain.handle('open:external', (_e, url) => shell.openExternal(url));
   ipcMain.handle('capture:prepare', (_e, kind) => { pendingCaptureKind = kind; return true; });
+  ipcMain.handle('cam:state', () => camUiState());
+  ipcMain.handle('cam:install', () => camera.install());
+  ipcMain.handle('cam:uninstall', () => camera.uninstall());
+  ipcMain.handle('cam:cmd', async (_e, cmd, value) => { try { await camCommand(cmd, value); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle('cam:preview', (_e, on) => { camPreviewOn = !!on; camUpdate(); if (on) camera.refresh(); return true; });
 }
 
 // ---------- reacting to config changes ----------
-cfg.onChange((c, prev) => {
+cfg.onChange((c, prev, source) => {
   server && server.broadcast({ t: 'config', data: cfg.publicView() }, (x) => x.role !== 'capture');
   if (prev && prev.token !== c.token) {
     for (const x of server.clients) if (!x.local) { try { x.ws.close(); } catch {} }
@@ -439,6 +551,12 @@ cfg.onChange((c, prev) => {
   adb.update({ autoReverse: c.adb.autoReverse, autoLaunch: c.adb.autoLaunch, stayAwake: c.adb.stayAwake });
   if (prev && prev.adb.stayAwake !== c.adb.stayAwake) adb.setStayAwake(c.adb.stayAwake);
   if (prev && JSON.stringify(prev.mirror) !== JSON.stringify(c.mirror)) updateCapture();
+  if (prev && JSON.stringify(prev.camera) !== JSON.stringify(c.camera)) {
+    if (prev.camera.enabled !== c.camera.enabled) camera.setEnabled(c.camera.enabled);
+    const s = camStreamer();
+    if (s && source !== 'phone' && (prev.camera.facing !== c.camera.facing || prev.camera.quality !== c.camera.quality || prev.camera.fps !== c.camera.fps)) camSend(s, { t: 'cam', on: true, opts: camOpts() });
+    camUpdate();
+  }
   updateFgPoll();
   pushUiState();
 });
@@ -543,7 +661,8 @@ app.whenReady().then(async () => {
   port = await listenWithFallback(cfg.get().port);
 
   helper.start();
-  actions.init({ shell, obs, hooks: { runScene: (id, ctx) => scenes.run(id, ctx), playSound, stopSounds } });
+  actions.init({ shell, obs, hooks: { runScene: (id, ctx) => scenes.run(id, ctx), playSound, stopSounds, camera: (a) => camCommand(a.cmd || 'toggle') } });
+  camera.start({ enabled: cfg.get().camera.enabled, onChange: (st) => { const before = live.cam; live.cam = st; if (!before || before.inUse !== st.inUse || before.host !== st.host || before.installed !== st.installed) { camUpdate(); pushUiState(); } else sendUi('camera', camUiState()); } });
   scenes.init({
     getScenes: () => cfg.get().scenes || [],
     onState: (st) => { live.scenes = st; server.broadcast({ t: 'scenes', data: st }, (x) => x.role !== 'capture'); sendUi('scenes', st); },
@@ -588,6 +707,7 @@ app.on('before-quit', () => {
   quitting = true;
   sleepPhones('quit', true);
   helper.stop();
+  camera.stop(true);
   adb.stop(false);
   try { cfg.saveNow(); } catch {}
 });

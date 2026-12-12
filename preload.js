@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('pd', {
   qr: invoke('qr'),
   openOnPhone: invoke('adb:open'),
   adbReconnect: invoke('adb:reconnect'),
+  unlockSetPin: invoke('unlock:setPin'),
+  unlockTest: invoke('unlock:test'),
   mirrorSources: invoke('mirror:sources'),
   resetToken: invoke('token:reset'),
   testAction: invoke('action:test'),

@@ -75,7 +75,7 @@
       retry = 0;
       ws.send(JSON.stringify({
         t: 'hello', role: PREVIEW ? 'preview' : 'phone', token: localStorage.getItem('pd_token') || '',
-        info: { w: screen.width, h: screen.height, dpr: devicePixelRatio, ua: navigator.userAgent, standalone: matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches, camera: camSupported(), visible: document.visibilityState === 'visible' },
+        info: { w: screen.width, h: screen.height, dpr: devicePixelRatio, ua: navigator.userAgent, standalone: matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches, camera: camSupported(), visible: document.visibilityState === 'visible', fs: !!document.fullscreenElement },
       }));
     };
     ws.onmessage = (e) => {
@@ -103,6 +103,7 @@
         case 'cam:key': cam.keyNext = true; break;
         case 'cam:use': camUse(m); break;
         case 'cam:cmd': camAction(m.cmd, m.value); break;
+        case 'fs:arm': armFullscreen(); break;
       }
     };
     ws.onclose = () => {
@@ -1292,6 +1293,30 @@
     document.addEventListener('pointerdown', (e) => { if (!document.fullscreenElement && !e.target.closest('button, input, .tile, #fsPill, #confirm, #hud')) showPill(); });
     showPill();
   }
+  // The PC asks for full screen (after unlocking the phone at PC start-up). Chrome
+  // allows it only inside a real tap, so cover the page with a catcher (nothing
+  // underneath can be pressed) and tell the PC; it then taps the screen over USB.
+  document.addEventListener('fullscreenchange', () => send({ t: 'info', info: { fs: !!document.fullscreenElement } }));
+  function armFullscreen() {
+    if (PREVIEW || document.fullscreenElement || standalone || !document.documentElement.requestFullscreen || document.visibilityState !== 'visible') return;
+    let el = $('#fsCatch');
+    if (!el) {
+      el = h('div', { id: 'fsCatch' }, h('div', null, ic('maximize'), 'Going full screen…'));
+      document.body.append(el);
+    }
+    const done = () => { clearTimeout(el._t); el.remove(); };
+    el.onpointerup = async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
+      done();
+      requestWake();
+    };
+    el.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); };
+    clearTimeout(el._t);
+    el._t = setTimeout(done, 6000); // never block the deck if the tap does not come
+    send({ t: 'fs:armed' });
+  }
+
   let wakeLock = null;
   async function requestWake() {
     if (PREVIEW || S.asleep) return;

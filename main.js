@@ -16,6 +16,7 @@ const adb = require('./src/adb');
 const obs = require('./src/obs');
 const scenes = require('./src/scenes');
 const camera = require('./src/camera');
+const secret = require('./src/secret');
 
 // PHONEDECK_DATA=<folder> runs a separate profile (own settings, own instance), handy for demos and tests.
 if (process.env.PHONEDECK_DATA) app.setPath('userData', path.resolve(process.env.PHONEDECK_DATA));
@@ -66,7 +67,7 @@ function uiState() {
   return {
     config: c, port, version: app.getVersion(), lanIps: lanIps(), devices: live.devices,
     obs: obs.state(), phones: realPhones().map((p) => ({ id: p.id, via: p.local ? 'usb' : 'wifi', ip: p.ip, info: p.info })),
-    loginItem: loginItemOn(), mediaDir, home: os.homedir(), camera: camUiState(),
+    unlock: { hasPin: secret.has(), last: lastBringUp }, loginItem: loginItemOn(), mediaDir, home: os.homedir(), camera: camUiState(),
     projectsDir: ['Projects', 'source/repos', 'Documents/GitHub', 'code', 'dev'].map((d) => path.join(os.homedir(), d)).find((d) => fs.existsSync(d)) || os.homedir(),
   };
 }
@@ -285,6 +286,9 @@ async function handleMessage(c, msg, binary) {
     case 'media':
       try { await actions.run({ type: 'media', cmd: msg.cmd }); } catch {}
       break;
+    case 'fs:armed':
+      c.fsArmed = true;
+      break;
     case 'info':
       if (msg.info && msg.info.visible === true && c.info.visible === false) camUpdate.tried = 0; // came on screen: start now if an app waits
       c.info = { ...c.info, ...msg.info };
@@ -349,6 +353,56 @@ function onDisconnect(c) {
   pushUiState();
 }
 
+// ---------- bring the phone up: unlock → deck in front → full screen ----------
+// Runs when a USB phone shows up (PC start, plugged in) and when the PC wakes.
+const waitFor = async (fn, ms, step = 300) => { const end = Date.now() + ms; for (;;) { const v = fn(); if (v || Date.now() > end) return v; await new Promise((r) => setTimeout(r, step)); } };
+const usbPhones = () => realPhones().filter((p) => p.local);
+const visibleUsbPhone = () => usbPhones().find((p) => p.info && p.info.visible !== false);
+const bringingUp = new Set();
+let lastBringUp = { at: 0, steps: [] };
+async function bringUpPhone(serial, why) {
+  if (bringingUp.has(serial)) return lastBringUp;
+  bringingUp.add(serial);
+  const a = cfg.get().adb;
+  const steps = [];
+  const note = (s) => { steps.push(s); console.log('[bringUp ' + why + '] ' + s); };
+  try {
+    if (a.autoUnlock) {
+      const r = await adb.unlock(serial, secret.get());
+      note(r.ok ? (r.wasLocked ? 'unlocked' : 'was not locked') : 'unlock failed: ' + r.error);
+      if (!r.ok) { lastBringUp = { at: Date.now(), why, ok: false, error: r.error, steps }; pushUiState(); return lastBringUp; }
+    }
+    // An open deck tab behind the lock screen reports itself as hidden; give it a moment to come on screen.
+    let p = await waitFor(visibleUsbPhone, usbPhones().length ? 2500 : 0);
+    if (!p && (a.autoLaunch || why === 'manual')) {
+      await adb.openDeck(serial); // also wakes the screen; behind a lock screen it shows after unlocking
+      note('opened the deck');
+      p = await waitFor(visibleUsbPhone, 15000);
+    }
+    if (!p) note('deck not on screen');
+    else if (a.autoFullscreen !== false && !p.info.fs && !p.info.standalone) {
+      // The page covers itself with a tap catcher and answers fs:armed; then a real
+      // touch from adb gives Chrome the user gesture it needs for full screen.
+      p.fsArmed = false;
+      server.send(p, { t: 'fs:arm' });
+      if (await waitFor(() => p.fsArmed, 3000, 100)) {
+        await adb.tapCenter(serial);
+        const ok = await waitFor(() => p.info.fs, 2500, 150);
+        note(ok ? 'full screen' : 'full screen did not take');
+      } else note('page did not arm full screen');
+    } else if (p) note(p.info.fs || p.info.standalone ? 'already full screen' : 'full screen off');
+    lastBringUp = { at: Date.now(), why, ok: true, steps };
+  } catch (e) {
+    note('error: ' + e.message);
+    lastBringUp = { at: Date.now(), why, ok: false, error: e.message, steps };
+  } finally {
+    bringingUp.delete(serial);
+    pushUiState();
+  }
+  return lastBringUp;
+}
+function bringUpAll(why) { for (const d of adb.list()) if (d.state === 'device') bringUpPhone(d.serial, why); }
+
 // ---------- phone screen follows the PC (shutdown / sleep / quit) ----------
 // Tell the phones the PC is going away (the page drops its wake lock and goes
 // black) and press the screen-off key on USB phones. `sync` = Windows is ending
@@ -358,9 +412,10 @@ function sleepPhones(why, sync) {
   if (phonesAsleep || !server || cfg.get().adb.sleepWithPc === false) return;
   phonesAsleep = true;
   try { server.broadcast({ t: 'pc', state: 'off', why }, (c) => c.role === 'phone'); } catch {}
-  try { adb.sleepAll(sync); } catch {}
-  // Still running long after a shutdown request = the shutdown was cancelled.
-  if (why === 'shutdown') setTimeout(() => { if (phonesAsleep) { phonesAsleep = false; try { server.broadcast({ t: 'pc', state: 'on' }, (c) => c.role === 'phone'); } catch {} } }, 90000).unref();
+  // Shutdown: the deck closes on USB phones (Chrome closed, home screen, screen off).
+  try { adb.sleepAll(sync, why === 'shutdown'); } catch {}
+  // Still running long after a shutdown request = the shutdown was cancelled: bring the deck back.
+  if (why === 'shutdown') setTimeout(() => { if (phonesAsleep) { phonesAsleep = false; try { server.broadcast({ t: 'pc', state: 'on' }, (c) => c.role === 'phone'); } catch {} if (cfg.get().adb.autoLaunch) bringUpAll('shutdown cancelled'); } }, 90000).unref();
 }
 function wakePhones() {
   if (!phonesAsleep) return;
@@ -368,7 +423,7 @@ function wakePhones() {
   try { server.broadcast({ t: 'pc', state: 'on' }, (c) => c.role === 'phone'); } catch {}
   if (cfg.get().adb.sleepWithPc === false) return;
   // Give USB a moment to come back after resume; a re-plugged phone is woken by openDeck.
-  setTimeout(() => { try { adb.wakeAll(); } catch {} }, 2500);
+  setTimeout(() => { try { cfg.get().adb.autoUnlock ? bringUpAll('resume') : adb.wakeAll(); } catch {} }, 2500);
 }
 function watchSessionEnd(w) {
   // query-session-end = Windows asks "may I shut down?" (earliest, adb still alive);
@@ -486,7 +541,14 @@ function registerIpc() {
   });
   ipcMain.handle('weather:search', (_e, q) => weather.geocode(q));
   ipcMain.handle('qr', (_e, text) => QRCode.toDataURL(text, { margin: 1, width: 360, color: { dark: '#0b1020', light: '#ffffff' } }));
-  ipcMain.handle('adb:open', (_e, serial) => adb.openDeck(serial));
+  ipcMain.handle('adb:open', (_e, serial) => bringUpPhone(serial, 'manual'));
+  ipcMain.handle('unlock:status', () => ({ hasPin: secret.has(), last: lastBringUp }));
+  ipcMain.handle('unlock:setPin', (_e, pin) => {
+    pin = (pin || '').trim();
+    if (pin && !/^[0-9A-Za-z]{4,32}$/.test(pin)) throw new Error('Use 4–32 letters or numbers');
+    secret.set(pin); pushUiState(); return secret.has();
+  });
+  ipcMain.handle('unlock:test', async () => { const d = adb.list().find((x) => x.state === 'device'); if (!d) return { ok: false, error: 'No phone plugged in' }; return bringUpPhone(d.serial, 'manual'); });
   ipcMain.handle('adb:reconnect', () => adb.reconnect());
   ipcMain.handle('mirror:sources', async () => {
     const s = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
@@ -611,7 +673,7 @@ function createTray() {
   tray.setToolTip('PhoneDeck');
   const menu = () => Menu.buildFromTemplate([
     { label: 'Open PhoneDeck', click: showWindow },
-    { label: 'Open deck on USB phone', click: () => { for (const d of adb.list()) if (d.state === 'device') adb.openDeck(d.serial); } },
+    { label: 'Open deck on USB phone', click: () => bringUpAll('manual') },
     { type: 'separator' },
     { label: 'Quit PhoneDeck', click: () => { quitting = true; app.quit(); } },
   ]);
@@ -675,7 +737,8 @@ app.whenReady().then(async () => {
   });
   startWeather();
   adb.onChange((list) => { live.devices = list; pushUiState(); });
-  adb.start({ port, ...cfg.get().adb, hasUsbPhone: () => realPhones().some((p) => p.local) });
+  secret.init(data);
+  adb.start({ port, ...cfg.get().adb, hasUsbPhone: () => realPhones().some((p) => p.local), onReady: (serial, why) => bringUpPhone(serial, why) });
 
   // Screen/audio capture requests from the hidden capture window.
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {

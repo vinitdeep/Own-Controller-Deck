@@ -1079,6 +1079,23 @@
     if (U.view === 'connect') renderPanel();
   }
 
+  function unlockBox() {
+    const st = U.state.unlock || {};
+    const last = st.last && st.last.at ? st.last : null;
+    const pin = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'off', placeholder: st.hasPin ? '•••• saved' : 'Phone PIN (leave empty for swipe-only)', style: { maxWidth: '240px' } });
+    const save = async () => {
+      try { await pd.unlockSetPin(pin.value); pin.value = ''; toast('PIN saved'); } catch (e) { toast(String(e.message || e).replace(/^.*Error: /, ''), true); }
+    };
+    return h('div', { class: 'sub', style: { margin: '0 0 10px 34px', display: 'grid', gap: '8px' } },
+      h('div', { class: 'btns', style: { alignItems: 'center' } },
+        pin,
+        h('button', { class: 'btn sm primary', onclick: save }, ic('lock'), st.hasPin ? 'Change PIN' : 'Save PIN'),
+        st.hasPin ? h('button', { class: 'btn sm', onclick: async () => { await pd.unlockSetPin(''); toast('PIN removed'); } }, ic('trash-2'), 'Remove PIN') : null,
+        h('button', { class: 'btn sm', onclick: async () => { toast('Unlocking the phone…', false, 'smartphone'); const r = await pd.unlockTest(); toast(r.ok ? 'Done: ' + r.steps.join(', ') : r.error, !r.ok); } }, ic('play'), 'Try it now')),
+      h('small', { style: { opacity: .75 } }, 'Only needed if your phone has a PIN. It is stored encrypted on this PC (Windows account only), never sent to the deck page or included in backups, and only typed into the phone over the USB cable. Patterns can’t be typed: switch the phone to a PIN or swipe.'),
+      last ? h('small', { style: { opacity: .75 } }, (last.ok ? '✓ ' : '⚠ ') + 'Last time (' + new Date(last.at).toLocaleTimeString() + '): ' + (last.ok ? last.steps.join(', ') : last.error)) : null);
+  }
+
   function connectPanel() {
     const S = U.state;
     const devs = S.devices || [];
@@ -1096,7 +1113,10 @@
       U.cfg.adb.stayAwake && devs.some((d) => d.stayAwakeBlocked)
         ? h('div', { class: 'note' }, ic('alert-triangle'), h('div', null, 'Your phone doesn’t let the PC switch this on. On the phone open ', h('b', null, 'Settings → Additional settings → Developer options'), ' and turn on ', h('b', null, 'Stay awake'), '. (While the deck is open it keeps the screen on by itself.)'))
         : null,
-      toggle(U.cfg.adb.sleepWithPc !== false, 'Turn the phone screen off when the PC shuts down', 'Also when the PC sleeps or PhoneDeck closes. The deck wakes it again when the PC is back.', (v) => { commit((c) => { c.adb.sleepWithPc = v; }); renderPanel(); }),
+      toggle(U.cfg.adb.autoFullscreen !== false, 'Open the deck in full screen', 'PhoneDeck taps the phone for you, so Chrome hides its address bar', (v) => { commit((c) => { c.adb.autoFullscreen = v; }); renderPanel(); }),
+      toggle(!!U.cfg.adb.autoUnlock, 'Unlock the phone automatically', 'When the PC starts or wakes up, and when you plug the phone in', (v) => { commit((c) => { c.adb.autoUnlock = v; }); renderPanel(); }),
+      U.cfg.adb.autoUnlock ? unlockBox() : null,
+      toggle(U.cfg.adb.sleepWithPc !== false, 'Turn the phone screen off when the PC shuts down', 'On shutdown the deck closes on the phone (Chrome closes, home screen). When the PC sleeps or PhoneDeck closes the screen just goes off. The deck comes back when the PC is back.', (v) => { commit((c) => { c.adb.sleepWithPc = v; }); renderPanel(); }),
       h('details', { class: 'howto', open: !devs.some((d) => d.state === 'device') },
         h('summary', null, ic('help-circle'), 'First time? Turn on USB debugging (any Android phone)'),
         h('ol', { class: 'steps' },
@@ -1681,7 +1701,8 @@
       if (external) { U.cfg = clone(s.config); afterExternal(); return; }
       renderNav();
       camRefresh();
-      if (U.view === 'connect') { if (!qrCache.url || !qrCache.url.includes(encodeURIComponent(U.cfg.token))) loadQr(); else renderPanel(); }
+      const typing = document.activeElement && document.activeElement.type === 'password' && $('#panel').contains(document.activeElement);
+      if (U.view === 'connect' && !typing) { if (!qrCache.url || !qrCache.url.includes(encodeURIComponent(U.cfg.token))) loadQr(); else renderPanel(); }
     });
     try { U.sceneState = await pd.scenesState() || {}; } catch {}
     pd.on('scenes', (st) => {

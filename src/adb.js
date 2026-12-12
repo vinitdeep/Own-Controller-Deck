@@ -66,22 +66,84 @@ async function setStayAwake(on) {
 async function openDeck(serial) {
   const url = 'http://localhost:' + opts.port + '/';
   // Prefer Chrome (supports fullscreen + "Install app"); fall back to default browser.
-  let r = await shell(serial, 'am start -a android.intent.action.VIEW -d ' + url + ' com.android.chrome');
+  // The application_id extra makes Chrome reuse the tab it opened for us last time
+  // instead of piling up a new PhoneDeck tab on every launch.
+  const reuse = ' --es com.android.browser.application_id com.vinit.phonedeck';
+  let r = await shell(serial, 'am start -a android.intent.action.VIEW -d ' + url + reuse + ' com.android.chrome');
   if (!r.ok || /Error/i.test(r.out)) r = await shell(serial, 'am start -a android.intent.action.VIEW -d ' + url);
   // Wake the screen if it was off.
   await shell(serial, 'input keyevent KEYCODE_WAKEUP');
   return r.ok;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Screen size in its natural (portrait) orientation, e.g. { w: 1080, h: 2340 }.
+async function screenSize(serial) {
+  const r = await shell(serial, 'wm size');
+  const all = [...r.out.matchAll(/(\d+)x(\d+)/g)];
+  const m = all[all.length - 1]; // "Override size" wins over "Physical size"
+  return m ? { w: +m[1], h: +m[2] } : { w: 1080, h: 1920 };
+}
+
+async function screenOn(serial) {
+  const r = await shell(serial, 'dumpsys power | grep -E "mWakefulness=|Display Power: state="');
+  return /mWakefulness=Awake|state=ON/i.test(r.out);
+}
+
+// Is the lock screen (keyguard) showing? Different Android versions word it differently.
+async function locked(serial) {
+  const r = await shell(serial, 'dumpsys window | grep -E "mDreamingLockscreen=|mShowingLockscreen=|isStatusBarKeyguard=|mKeyguardShowing="; dumpsys activity activities | grep -E "mKeyguardShowing=|KeyguardShowing="');
+  if (/(mDreamingLockscreen|mShowingLockscreen|isStatusBarKeyguard|mKeyguardShowing|KeyguardShowing)=true/.test(r.out)) return true;
+  return false;
+}
+
+// Wake the phone and get past the lock screen: swipe up, then type the PIN /
+// password if one was saved. Returns { ok, wasLocked, error }.
+// The PIN only ever reaches the phone through adb (USB); it is never logged.
+async function unlock(serial, pin) {
+  if (!(await screenOn(serial))) { await shell(serial, 'input keyevent KEYCODE_WAKEUP'); await sleep(700); }
+  if (!(await locked(serial))) return { ok: true, wasLocked: false };
+  const { w, h } = await screenSize(serial);
+  const x = Math.round(w / 2);
+  // Swipe up from near the bottom. Done twice at most: some lock screens ignore a fast first swipe.
+  for (let i = 0; i < 2; i++) {
+    await shell(serial, `input swipe ${x} ${Math.round(h * 0.85)} ${x} ${Math.round(h * 0.3)} 300`);
+    await sleep(900);
+    if (!(await locked(serial))) return { ok: true, wasLocked: true };
+    if (pin) break; // the PIN pad is up now
+  }
+  if (!pin) return { ok: false, wasLocked: true, error: 'The phone has a PIN or password: save it in PhoneDeck → Connect phone' };
+  if (!/^[0-9A-Za-z]{4,32}$/.test(pin)) return { ok: false, wasLocked: true, error: 'The saved PIN has characters that cannot be typed' };
+  await shell(serial, 'input text ' + pin);
+  await sleep(250);
+  await shell(serial, 'input keyevent KEYCODE_ENTER');
+  await sleep(1200);
+  const still = await locked(serial);
+  return still ? { ok: false, wasLocked: true, error: 'The phone is still locked: check the saved PIN' } : { ok: true, wasLocked: true };
+}
+
+// A real touch on the screen. Used to give the deck page the tap Chrome needs
+// before it allows full screen (the page covers itself with a tap catcher first).
+// (s, s) with s = half the short side lies inside the screen in both orientations.
+async function tapCenter(serial) {
+  const { w, h } = await screenSize(serial);
+  const s = Math.round(Math.min(w, h) / 2);
+  return (await shell(serial, `input tap ${s} ${s}`)).ok;
+}
+
 // Turn the screen off on every USB phone (PC shutting down / sleeping / PhoneDeck
 // quitting). `sync` blocks briefly: during Windows shutdown there is no later turn
 // of the event loop. KEYCODE_SLEEP turns the screen off even with "Stay awake" on.
-function sleepAll(sync) {
+// close = the PC is shutting down: leave the deck for the home screen and close
+// Chrome (where the deck runs) before the screen goes off, instead of a black page.
+function sleepAll(sync, close) {
   if (!ADB) return;
   const serials = [...devices.values()].filter((d) => d.state === 'device').map((d) => d.serial);
+  const cmd = (close ? 'input keyevent KEYCODE_HOME; am force-stop com.android.chrome; ' : '') + 'input keyevent KEYCODE_SLEEP';
   for (const s of serials) {
-    const args = ['-s', s, 'shell', 'input keyevent KEYCODE_SLEEP'];
-    if (sync) { try { require('child_process').execFileSync(ADB, args, { timeout: 2500, windowsHide: true, stdio: 'ignore' }); } catch {} }
+    const args = ['-s', s, 'shell', cmd];
+    if (sync) { try { require('child_process').execFileSync(ADB, args, { timeout: close ? 4000 : 2500, windowsHide: true, stdio: 'ignore' }); } catch {} }
     else adb(args, 4000);
   }
   return serials.length;
@@ -133,7 +195,9 @@ async function setup(info) {
     }
     if (opts.stayAwake) await applyStayAwake(info);
     emit();
-    if (opts.autoLaunch && info.ready) {
+    // main.js decides what to do (unlock, open the deck, full screen).
+    if (info.ready && opts.onReady) setTimeout(() => opts.onReady(info.serial, 'plugged'), 1500);
+    else if (opts.autoLaunch && info.ready) {
       setTimeout(() => { if (!opts.hasUsbPhone()) openDeck(info.serial); }, 2500);
     }
   } catch (e) {
@@ -156,7 +220,7 @@ function stop(killServer) {
 function update(o) { Object.assign(opts, o); }
 
 module.exports = {
-  start, stop, update, setStayAwake, openDeck, sleepAll, wakeAll,
+  start, stop, update, setStayAwake, openDeck, sleepAll, wakeAll, unlock, locked, screenOn, tapCenter,
   list: () => [...devices.values()],
   onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
   reconnect: async () => { for (const d of devices.values()) if (d.state === 'device') { await reverse(d.serial); } },

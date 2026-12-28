@@ -2,17 +2,21 @@
 // phone camera -> "PhoneDeck Camera" frames.
 // Binary frames: [type, 0, 0, 0, ...payload]  type 1 = PCM s16 stereo 48k, 2 = JPEG, 3 = spectrum,
 // 5 = camera NV12 1280x720 (to the driver), 6 = camera preview JPEG (to the configurator).
-// In: type 4 = phone camera packet [4, flags, codec, 0, w u16, h u16, ms u32, data].
+// In: type 7 = phone microphone, PCM s16 mono 48k. Type 4 = phone camera packet [4, flags, codec, 0, w u16, h u16, ms u32, data].
 let ws = null;
-let need = { speaker: false, spectrum: false, mirror: null, cam: null };
+let need = { speaker: false, spectrum: false, mirror: null, cam: null, mic: null };
 
 // ---------------- connection ----------------
 function connect() {
   ws = new WebSocket('ws://' + location.host + '/ws');
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', role: 'capture' }));
+  ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', role: 'capture' })); micReport(); };
   ws.onmessage = (e) => {
-    if (typeof e.data !== 'string') { if (new Uint8Array(e.data, 0, 1)[0] === 4) onCamPacket(e.data); return; }
+    if (typeof e.data !== 'string') {
+      const type = new Uint8Array(e.data, 0, 1)[0];
+      if (type === 4) onCamPacket(e.data); else if (type === 7) onMicPacket(e.data);
+      return;
+    }
     const m = JSON.parse(e.data);
     if (m.t === 'need') apply(m);
     else if (m.t === 'play') playSound(m);
@@ -275,8 +279,114 @@ function toNv12(rgba) {
 }
 window.camDebug = () => ({ frames: cam.frames, key: cam.key, decoder: cam.decoder && cam.decoder.state, queue: cam.decoder && cam.decoder.decodeQueueSize });
 
+// ---------------- phone microphone -> virtual audio cable ----------------
+// A small jitter buffer that speeds up or slows down by a hair (max 0.5 %) so the phone's
+// clock and the PC's never drift apart: no clicks and no growing delay on long recordings.
+// Starts at 50 ms and grows 20 ms (up to 200) each time it runs dry, because phones deliver
+// sound in uneven bursts; the realme X does.
+const MIC_WORKLET = `
+class MicPlay extends AudioWorkletProcessor {
+  constructor(o) {
+    super();
+    this.N = 48000; this.buf = new Float32Array(this.N); this.w = 0; this.r = 0; // absolute sample positions
+    this.target = o.processorOptions.target; this.avg = this.target; this.run = false; this.g = 0;
+    this.under = 0; this.trim = 0; this.t = 0;
+    this.port.onmessage = (e) => { const d = e.data; for (let i = 0; i < d.length; i++) this.buf[this.w++ % this.N] = d[i]; };
+  }
+  process(_i, outs) {
+    const out = outs[0], L = out[0], N = this.N, b = this.buf;
+    let have = this.w - this.r;
+    if (have > this.target + 9600) { this.r = this.w - this.target; have = this.target; this.avg = have; this.trim++; } // far behind: catch up
+    if (!this.run && have >= this.target) { this.run = true; this.avg = have; this.g = 0; }
+    this.avg += (have - this.avg) * 0.004;
+    const step = 1 + Math.max(-0.005, Math.min(0.005, (this.avg - this.target) / this.target * 0.01));
+    for (let k = 0; k < L.length; k++) {
+      if (this.run && this.w - this.r < 4) { this.run = false; this.under++; this.target = Math.min(9600, this.target + 960); }
+      if (!this.run) { L[k] = 0; continue; }
+      const i = Math.floor(this.r), f = this.r - i;
+      const a = b[(i + N - 1) % N], p = b[i % N], q = b[(i + 1) % N], z = b[(i + 2) % N];
+      const c1 = (q - a) / 2, c2 = a - 2.5 * p + 2 * q - z / 2, c3 = (z - a) / 2 + 1.5 * (p - q);
+      if (this.g < 1) this.g = Math.min(1, this.g + 1 / 240); // soft start
+      L[k] = (((c3 * f + c2) * f + c1) * f + p) * this.g;
+      this.r += step;
+    }
+    for (let c = 1; c < out.length; c++) out[c].set(L);
+    if (++this.t % 40 === 0) this.port.postMessage({ ms: Math.round(this.avg / 48), target: this.target / 48, under: this.under, trim: this.trim });
+    return true;
+  }
+}
+registerProcessor('mic-play', MicPlay);`;
+const mic = { ctx: null, node: null, gain: null, key: null, gen: 0, device: '', error: '', packets: 0, peak: 0, lastAt: 0, maxGap: 0, stats: {} };
+const outputs = async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput' && d.deviceId !== 'default' && d.deviceId !== 'communications');
+// Never falls back to the speakers: that would howl.
+const pickCable = (list, want) => (want ? list.find((d) => d.label === want)
+  : list.find((d) => /^CABLE Input/i.test(d.label)) || list.find((d) => /virtual cable|voicemeeter.*input/i.test(d.label))) || null;
+
+async function micReport() {
+  const list = await outputs().catch(() => []);
+  const cable = pickCable(list, need.mic ? need.mic.output : '');
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'mic:out', devices: list.map((d) => d.label), device: mic.device || (cable && cable.label) || '', error: mic.error }));
+}
+function micClose() {
+  mic.gen++;
+  if (mic.ctx) mic.ctx.close().catch(() => {});
+  Object.assign(mic, { ctx: null, node: null, gain: null, key: null, device: '', error: '' });
+}
+async function micApply(m) {
+  if (!m) { if (mic.key !== null) { micClose(); micReport(); } return; }
+  if (mic.key === m.output) { if (mic.gain) mic.gain.gain.value = m.gain; return; }
+  micClose();
+  mic.key = m.output;
+  const gen = mic.gen;
+  let ctx = null;
+  try {
+    const dev = pickCable(await outputs(), m.output);
+    if (gen !== mic.gen) return;
+    if (!dev) { mic.error = 'nocable'; micReport(); return; }
+    ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive', sinkId: dev.deviceId });
+    const url = URL.createObjectURL(new Blob([MIC_WORKLET], { type: 'text/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    if (gen !== mic.gen) { ctx.close(); return; }
+    const node = new AudioWorkletNode(ctx, 'mic-play', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+      processorOptions: { target: Math.max(2400, Math.min(9600, +localStorage.getItem('micTarget') || 2400)) } });
+    node.port.onmessage = (e) => {
+      if (e.data.target !== mic.stats.target) localStorage.setItem('micTarget', e.data.target * 48); // what this phone needs, for next time
+      mic.stats = e.data;
+    };
+    const gain = ctx.createGain(); gain.gain.value = need.mic ? need.mic.gain : m.gain;
+    node.connect(gain); gain.connect(ctx.destination);
+    Object.assign(mic, { ctx, node, gain, device: dev.label });
+  } catch (e) {
+    console.error('microphone output', e);
+    if (ctx) ctx.close().catch(() => {});
+    if (gen !== mic.gen) return;
+    mic.error = e.message;
+  }
+  micReport();
+}
+function onMicPacket(buf) {
+  if (!need.mic) return;
+  const now = performance.now();
+  if (mic.lastAt) mic.maxGap = Math.max(mic.maxGap, now - mic.lastAt);
+  mic.lastAt = now;
+  const pcm = new Int16Array(buf, 4), out = new Float32Array(pcm.length);
+  let peak = mic.peak;
+  for (let i = 0; i < pcm.length; i++) { out[i] = pcm[i] / 32768; const a = Math.abs(out[i]); if (a > peak) peak = a; }
+  mic.peak = peak;
+  if (++mic.packets % 8 === 0) { ws.send(JSON.stringify({ t: 'mic:level', v: Math.min(1, peak * need.mic.gain) })); mic.peak = 0; }
+  if (mic.node) mic.node.port.postMessage(out, [out.buffer]);
+}
+// The cable was installed, removed or switched off while we run.
+navigator.mediaDevices.addEventListener('devicechange', async () => {
+  const cable = need.mic && pickCable(await outputs(), need.mic.output);
+  if (need.mic && (cable ? cable.label : '') !== mic.device) { mic.key = null; micApply(need.mic); } else micReport();
+});
+window.micDebug = () => ({ maxGapMs: Math.round(mic.maxGap), packets: mic.packets, device: mic.device, error: mic.error, state: mic.ctx && mic.ctx.state, ...mic.stats, outMs: mic.ctx && Math.round((mic.ctx.outputLatency || 0) * 1000) });
+
 function apply(m) {
   need = m;
+  micApply(m.mic);
   if (!m.cam) camReset();
   if (m.speaker || m.spectrum) startAudio(); else stopAudio();
   if (audio.node) audio.node.port.postMessage(!!m.speaker);

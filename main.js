@@ -67,7 +67,7 @@ function uiState() {
   return {
     config: c, port, version: app.getVersion(), lanIps: lanIps(), devices: live.devices,
     obs: obs.state(), phones: realPhones().map((p) => ({ id: p.id, via: p.local ? 'usb' : 'wifi', ip: p.ip, info: p.info })),
-    unlock: { hasPin: secret.has(), last: lastBringUp }, loginItem: loginItemOn(), mediaDir, home: os.homedir(), camera: camUiState(),
+    unlock: { hasPin: secret.has(), last: lastBringUp }, loginItem: loginItemOn(), mediaDir, home: os.homedir(), camera: camUiState(), mic: micUiState(),
     projectsDir: ['Projects', 'source/repos', 'Documents/GitHub', 'code', 'dev'].map((d) => path.join(os.homedir(), d)).find((d) => fs.existsSync(d)) || os.homedir(),
   };
 }
@@ -80,7 +80,7 @@ function captureNeeds() {
   const speaker = ps.some((p) => p.subs.speaker);
   const spectrum = ps.some((p) => p.subs.spectrum);
   const mirror = ps.some((p) => p.subs.mirror);
-  return { t: 'need', speaker, spectrum, mirror: mirror ? cfg.get().mirror : null, cam: camNeed() };
+  return { t: 'need', speaker, spectrum, mirror: mirror ? cfg.get().mirror : null, cam: camNeed(), mic: micNeed() };
 }
 function updateCapture() {
   const msg = captureNeeds();
@@ -222,6 +222,45 @@ async function camCommand(cmd, value) {
   camSend(s, { t: 'cam:cmd', cmd, value });
 }
 
+// ---------- phone as microphone ----------
+// Phone mic -> PCM s16 mono 48k (binary type 7) -> capture window -> virtual audio cable,
+// whose other end ("CABLE Output") is the microphone people pick in their apps.
+let micOut = { devices: [], device: '', error: '' }; // reported by the capture window
+let micError = '';
+let micHeld = false;   // the user switched it off themselves: autoStart leaves it off
+const micStreamer = () => realPhones().find((p) => p.mic && p.mic.on) || null;
+const micCapable = () => realPhones().filter((p) => p.info && p.info.mic).sort((a, b) => (b.info.visible !== false) - (a.info.visible !== false) || b.local - a.local);
+function micNeed() {
+  if (!micStreamer()) return null;
+  const c = cfg.get().mic;
+  return { gain: c.gain, output: c.output };
+}
+function micUiState() {
+  const s = micStreamer();
+  return { phone: s ? { via: s.local ? 'usb' : 'wifi', muted: s.mic.muted } : null, error: micError, out: micOut,
+    capable: micCapable().length, wifiOnly: realPhones().filter((p) => !(p.info && p.info.mic)).length };
+}
+function micUpdate() { updateCapture(); sendUi('mic', micUiState()); }
+function micStart(p) {
+  p = p || micCapable()[0];
+  if (!p) return false;
+  micError = '';
+  server.send(p, { t: 'mic', on: true, clean: cfg.get().mic.clean });
+  return true;
+}
+function micAuto() {
+  const p = micCapable().find((x) => x.info.visible !== false);
+  if (cfg.get().mic.autoStart && !micHeld && !micStreamer() && p) micStart(p);
+}
+function micCommand(cmd) {
+  const s = micStreamer();
+  if (cmd === 'toggle') cmd = s ? 'stop' : 'start';
+  if (cmd === 'start') { micHeld = false; if (!s && !micStart()) throw new Error('Connect your phone with a USB cable first'); return; }
+  if (cmd === 'stop') { micHeld = true; if (s) server.send(s, { t: 'mic', on: false }); return; }
+  if (!s) throw new Error('The phone microphone is off');
+  if (cmd === 'mute') server.send(s, { t: 'mic:mute' });
+}
+
 // ---------- find a button anywhere (pages + nested folders) ----------
 function findButton(id) {
   const walk = (list) => {
@@ -242,6 +281,7 @@ async function handleMessage(c, msg, binary) {
     if (c.role === 'phone') {
       // Camera packets go to the capture window only while someone needs them.
       if (kind === 4 && c.cam && c.cam.on && camNeed()) server.sendBinary(binary, (x) => x.role === 'capture', 6 * 1024 * 1024);
+      else if (kind === 7 && c.mic && c.mic.on) server.sendBinary(binary, (x) => x.role === 'capture', 6 * 1024 * 1024);
       return;
     }
     if (c.role !== 'capture') return;
@@ -294,6 +334,24 @@ async function handleMessage(c, msg, binary) {
       c.info = { ...c.info, ...msg.info };
       pushUiState();
       camUpdate();
+      if (msg.info && msg.info.visible) micAuto();
+      break;
+    case 'mic:state':
+      if (c.role !== 'phone') return;
+      c.mic = { on: !!msg.on, muted: !!msg.muted };
+      micError = msg.error || '';
+      if (msg.user) micHeld = !msg.on;
+      // Only one phone (or tab) at a time.
+      if (c.mic.on) for (const p of realPhones()) if (p !== c && p.mic && p.mic.on) server.send(p, { t: 'mic', on: false });
+      micUpdate();
+      break;
+    case 'mic:out':
+      if (c.role !== 'capture') return;
+      micOut = { devices: msg.devices || [], device: msg.device || '', error: msg.error || '' };
+      sendUi('mic', micUiState());
+      break;
+    case 'mic:level':
+      if (c.role === 'capture') sendUi('mic:level', msg.v);
       break;
     case 'cam:state':
       if (c.role !== 'phone') return;
@@ -341,6 +399,7 @@ function onConnect(c) {
   server.send(c, { t: 'toggles', data: live.toggles });
   if (live.fg) server.send(c, { t: 'fg', exe: live.fg });
   if (c.role === 'phone') setTimeout(camUpdate, 300); // an app may be waiting for a camera
+  if (c.role === 'phone') setTimeout(micAuto, 1200);
   server.send(c, { t: 'server', data: { host: os.hostname(), version: app.getVersion() } });
   updatePollers();
   pushUiState();
@@ -599,6 +658,7 @@ function registerIpc() {
   ipcMain.handle('cam:install', () => camera.install());
   ipcMain.handle('cam:uninstall', () => camera.uninstall());
   ipcMain.handle('cam:cmd', async (_e, cmd, value) => { try { await camCommand(cmd, value); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
+  ipcMain.handle('mic:cmd', (_e, cmd) => { try { micCommand(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } });
   ipcMain.handle('cam:preview', (_e, on) => { camPreviewOn = !!on; camUpdate(); if (on) camera.refresh(); return true; });
 }
 
@@ -618,6 +678,11 @@ cfg.onChange((c, prev, source) => {
     const s = camStreamer();
     if (s && source !== 'phone' && (prev.camera.facing !== c.camera.facing || prev.camera.quality !== c.camera.quality || prev.camera.fps !== c.camera.fps)) camSend(s, { t: 'cam', on: true, opts: camOpts() });
     camUpdate();
+  }
+  if (prev && JSON.stringify(prev.mic) !== JSON.stringify(c.mic)) {
+    if (prev.mic && prev.mic.clean !== c.mic.clean && micStreamer()) micStart(micStreamer()); // reopen with the new setting
+    if (c.mic.autoStart && !(prev.mic && prev.mic.autoStart)) { micHeld = false; micAuto(); }
+    micUpdate();
   }
   updateFgPoll();
   pushUiState();
@@ -723,7 +788,7 @@ app.whenReady().then(async () => {
   port = await listenWithFallback(cfg.get().port);
 
   helper.start();
-  actions.init({ shell, obs, hooks: { runScene: (id, ctx) => scenes.run(id, ctx), playSound, stopSounds, camera: (a) => camCommand(a.cmd || 'toggle') } });
+  actions.init({ shell, obs, hooks: { runScene: (id, ctx) => scenes.run(id, ctx), playSound, stopSounds, camera: (a) => camCommand(a.cmd || 'toggle'), mic: (a) => micCommand(a.cmd || 'toggle') } });
   camera.start({ enabled: cfg.get().camera.enabled, onChange: (st) => { const before = live.cam; live.cam = st; if (!before || before.inUse !== st.inUse || before.host !== st.host || before.installed !== st.installed) { camUpdate(); pushUiState(); } else sendUi('camera', camUiState()); } });
   scenes.init({
     getScenes: () => cfg.get().scenes || [],

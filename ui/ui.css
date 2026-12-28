@@ -332,6 +332,9 @@ details.more > summary .ic { color: var(--accent); }
 /* phone as webcam */
 .camprev { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #05070d; border: 1px solid rgba(255, 255, 255, .08); margin: 10px 0; display: grid; place-items: center; }
 .camprev-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.micmeter { height: 14px; border-radius: 7px; background: #05070d; border: 1px solid rgba(255, 255, 255, .08); overflow: hidden; margin: 12px 0; }
+.micmeter i { display: block; height: 100%; width: 0; background: #22c55e; transition: width .08s linear; }
+.micmeter i.hot { background: #ef4444; }
 .camprev-off { display: grid; justify-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .camprev-off .ic { font-size: 30px; opacity: .6; }
 .camprev-img { cursor: crosshair; }

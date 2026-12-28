@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('pd', {
   camUninstall: invoke('cam:uninstall'),
   camCommand: invoke('cam:cmd'),
   camPreview: invoke('cam:preview'),
+  micCommand: invoke('mic:cmd'),
   pathForFile: (file) => webUtils.getPathForFile(file),
   on: (channel, cb) => {
     const fn = (_e, data) => cb(data);

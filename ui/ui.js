@@ -132,7 +132,9 @@
     { type: 'stopwatch', name: 'Stopwatch', icon: 'watch' },
     { type: 'counter', name: 'Counter', icon: 'hash' },
     { type: 'camera', name: 'Phone camera', icon: 'video' },
+    { type: 'phonemic', name: 'Phone mic', icon: 'mic' },
   ];
+  const PHONEMIC = { toggle: ['Phone mic on / off', 'mic'], mute: ['Mute phone mic', 'mic-off'], start: ['Start phone mic', 'mic'], stop: ['Stop phone mic', 'mic-off'] };
   const CAMERA = { toggle: ['Phone camera on / off', 'video'], start: ['Start phone camera', 'video'], stop: ['Stop phone camera', 'video-off'], flip: ['Switch phone camera', 'switch-camera'] };
   // Actions a scene step can't be (they only make sense as a button on the phone).
   const PHONE_ONLY = ['folder', 'page', 'timer', 'stopwatch', 'counter'];
@@ -189,6 +191,7 @@
       case 'stopwatch': return { label: 'Stopwatch', icon: 'watch' };
       case 'counter': return { label: 'Counter', icon: 'hash' };
       case 'wait': return { label: 'Wait ' + (a.seconds || 1) + ' s', icon: 'hourglass' };
+      case 'phonemic': return PHONEMIC[a.cmd] && { label: a.cmd === 'toggle' ? 'Phone mic' : PHONEMIC[a.cmd][0], icon: PHONEMIC[a.cmd][1] };
       case 'camera': return CAMERA[a.cmd] && { label: a.cmd === 'toggle' ? 'Webcam' : CAMERA[a.cmd][0], icon: CAMERA[a.cmd][1] };
     }
     return null;
@@ -211,7 +214,7 @@
   function renderAll() { renderNav(); renderTop(); renderStage(); renderInspector(); renderPanel(); }
 
   // ---------- nav ----------
-  const NAV = [['deck', 'Deck', 'layout-grid'], ['scenes', 'Scenes', 'layers'], ['look', 'Look', 'palette'], ['connect', 'Connect phone', 'smartphone'], ['camera', 'Camera', 'video'], ['integrations', 'Integrations', 'plug'], ['settings', 'Settings', 'settings']];
+  const NAV = [['deck', 'Deck', 'layout-grid'], ['scenes', 'Scenes', 'layers'], ['look', 'Look', 'palette'], ['connect', 'Connect phone', 'smartphone'], ['camera', 'Camera', 'video'], ['mic', 'Microphone', 'mic'], ['integrations', 'Integrations', 'plug'], ['settings', 'Settings', 'settings']];
   function renderNav() {
     $('#navItems').replaceChildren(...NAV.map(([id, name, icon]) => h('button', { class: 'navbtn' + (U.view === id ? ' on' : ''), onclick: () => setView(id) }, ic(icon), name)));
     const S = U.state;
@@ -231,6 +234,7 @@
     $('#shell').classList.toggle('wide', !['deck', 'look'].includes(v));
     renderAll();
     if (v === 'connect') loadQr();
+    if (v === 'mic') micCheckDefault();
   }
 
   // ---------- top bar ----------
@@ -246,7 +250,7 @@
       const ur = $('#undoRedo');
       if (ur) { ur.children[0].disabled = !U.undo.length; ur.children[1].disabled = !U.redo.length; }
     } else {
-      const titles = { scenes: ['Scenes', 'One button opens your apps, terminals and websites, and puts every window where you want it'], connect: ['Connect your phone', 'USB cable or Wi-Fi: pick whichever is easier'], camera: ['Phone as webcam', 'Use your phone\'s camera in Zoom, Google Meet, Teams, Discord, OBS and every other video app'], integrations: ['Integrations', 'Weather, OBS Studio and screen mirroring'], settings: ['Settings', 'Startup, speaker and app options'] };
+      const titles = { scenes: ['Scenes', 'One button opens your apps, terminals and websites, and puts every window where you want it'], connect: ['Connect your phone', 'USB cable or Wi-Fi: pick whichever is easier'], camera: ['Phone as webcam', 'Use your phone\'s camera in Zoom, Google Meet, Teams, Discord, OBS and every other video app'], mic: ['Phone as microphone', 'Use your phone\'s microphone in Zoom, Google Meet, OBS, recorders and every other app on this PC'], integrations: ['Integrations', 'Weather, OBS Studio and screen mirroring'], settings: ['Settings', 'Startup, speaker and app options'] };
       const [t, s] = titles[U.view];
       top.replaceChildren(h('div', null, h('h1', null, t), h('div', { class: 'sub' }, s)));
     }
@@ -379,7 +383,7 @@
     const inp = h('input', { type: 'range', min, max, step, value });
     inp.addEventListener('input', () => { out.textContent = fmt(+inp.value); onInput(+inp.value); });
     // Let go: stop holding back live updates of the panel (the Camera tab waits while a slider is held).
-    inp.addEventListener('change', () => setTimeout(() => { if (document.activeElement === inp && U.view === 'camera') { inp.blur(); camRefresh(); } }, 400));
+    inp.addEventListener('change', () => setTimeout(() => { if (document.activeElement === inp && (U.view === 'camera' || U.view === 'mic')) { inp.blur(); camRefresh(); micRefresh(); } }, 400));
     return h('div', { class: 'range' }, inp, out);
   }
   function stepper(value, min, max, onSet) {
@@ -542,7 +546,7 @@
       case 'timer': return { type, seconds: 300 };
       case 'counter': return { type, start: 0, step: 1 };
       case 'wait': return { type, seconds: 2 };
-      case 'camera': return { type, cmd: 'toggle' };
+      case 'camera': case 'phonemic': return { type, cmd: 'toggle' };
       default: return { type };
     }
   }
@@ -678,6 +682,11 @@
           field('Start at', stepper(Number(a.start) || 0, -999, 9999, (v) => { setA({ start: v }); rerender(); })),
           field('Each tap adds', stepper(Number(a.step) || 1, -100, 100, (v) => { setA({ step: v }); rerender(); }))));
         box.append(h('div', { class: 'help' }, 'Press and hold to reset. Handy for deaths, wins, people counted, push-ups…'));
+        break;
+      case 'phonemic':
+        box.append(field('Action', select(Object.entries(PHONEMIC).map(([k, v]) => [k, v[0]]), a.cmd || 'toggle', (v) => { setA({ cmd: v }); rerender(); })));
+        box.append(h('div', { class: 'help', style: { marginTop: '8px' } }, 'Uses the phone you tap it on as this PC\'s microphone. Set it up in the ',
+          h('a', { href: '#', style: { color: '#fff' }, onclick: (e) => { e.preventDefault(); setView('mic'); } }, 'Microphone'), ' tab.'));
         break;
       case 'camera':
         box.append(field('Action', select(Object.entries(CAMERA).map(([k, v]) => [k, v[0]]), a.cmd || 'toggle', (v) => { setA({ cmd: v }); rerender(); })));
@@ -1066,6 +1075,7 @@
     if (U.view === 'scenes') panel.replaceChildren(scenesPanel());
     else if (U.view === 'connect') panel.replaceChildren(connectPanel());
     else if (U.view === 'camera') panel.replaceChildren(cameraPanel());
+    else if (U.view === 'mic') panel.replaceChildren(micPanel());
     else if (U.view === 'integrations') panel.replaceChildren(integrationsPanel());
     else if (U.view === 'settings') panel.replaceChildren(settingsPanel());
   }
@@ -1157,6 +1167,60 @@
     if (/RMX1901/i.test(model)) return 'realme X';
     // Newer Chrome hides the model and sends just "K".
     return model === 'K' ? 'Android phone' : model;
+  }
+
+  // ---------- phone as microphone ----------
+  const micBar = h('i'), micMeter = h('div', { class: 'micmeter', role: 'img', 'aria-label': 'Microphone level' }, micBar);
+  function micLevel(v) {
+    const db = v > 0 ? 20 * Math.log10(v) : -60;
+    micBar.style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%';
+    micBar.className = db > -1.5 ? 'hot' : '';
+  }
+  // A cable installer can make itself the default speaker, and then the PC goes silent.
+  async function micCheckDefault() {
+    try { const d = (await pd.audioDevices(0)).find((x) => x.isDefault); U.micCableDefault = !!(d && /^CABLE In/i.test(d.name)); } catch { U.micCableDefault = false; }
+    if (U.view === 'mic') renderPanel();
+  }
+  function micRefresh() {
+    if (U.view !== 'mic' || JSON.stringify(U.state.mic) === U.micDrawn) return;
+    if (document.activeElement && document.activeElement.closest('#panel input')) return;
+    renderPanel();
+  }
+  function micPanel() {
+    U.micDrawn = JSON.stringify(U.state.mic);
+    const M = U.state.mic || {}, out = M.out || {}, ph = M.phone, set = U.cfg.mic;
+    const setM = (patch) => { commit((c) => { Object.assign(c.mic, patch); }); renderPanel(); };
+    const cmd = async (c) => { const r = await pd.micCommand(c); if (!r.ok) toast(r.error, true); };
+    const link = (text, v) => h('a', { href: '#', style: { color: '#fff' }, onclick: (e) => { e.preventDefault(); setView(v); } }, text);
+    const isVb = /^CABLE Input/i.test(out.device || '');
+    const pickName = isVb ? 'CABLE Output' : 'the recording side of ' + out.device;
+    if (!ph) micLevel(0);
+
+    const cable = h('div', { class: 'card' }, h('h3', null, ic('cable'), 'Virtual cable'),
+      out.device ? h('div', { class: 'devrow' }, ic('circle-check'), h('div', { class: 't' }, h('b', null, 'Ready'), h('small', null, 'In your apps, pick “' + pickName + '” as the microphone')))
+        : [h('p', null, 'Windows needs a small free driver, VB-CABLE, so apps can see your phone as a microphone. Install it once: download it, unzip it, right-click VBCABLE_Setup_x64 and choose “Run as administrator”, then restart the PC.'),
+          h('div', { class: 'btns', style: { marginTop: '10px' } }, h('button', { class: 'btn primary', onclick: () => pd.openExternal('https://vb-audio.com/Cable/') }, ic('download'), 'Get VB-CABLE'))],
+      U.micCableDefault ? h('div', { class: 'note', style: { marginTop: '10px' } }, ic('triangle-alert'), h('div', null, 'Windows is playing all PC sound into the cable, so you won\'t hear anything and others will hear your PC. Choose your speakers as the output again. ',
+        h('a', { href: '#', style: { color: '#fff' }, onclick: (e) => { e.preventDefault(); pd.openExternal('ms-settings:sound'); } }, 'Open Windows sound settings'))) : null,
+      (out.devices || []).length ? field('Send the sound to', select([['', 'Find the cable automatically'], ...out.devices.map((d) => [d, d])], set.output, (v) => setM({ output: v })), 'Only change this if you use another virtual cable, such as VoiceMeeter.') : null);
+
+    let line;
+    if (ph) line = h('div', { class: 'help' }, ph.muted ? 'Muted' : 'Phone microphone is on. Speak and watch the bar move.');
+    else if (M.error) line = h('div', { class: 'note' }, ic('triangle-alert'), h('div', null, M.error));
+    else if (M.capable) line = h('div', { class: 'help' }, 'The first time, Chrome on the phone asks to use the microphone: tap “Allow”.');
+    else if (M.wifiOnly) line = h('div', { class: 'note' }, ic('usb'), h('div', null, 'Your phone is connected over Wi-Fi. Chrome only shares the microphone over USB, so plug the phone in with a cable.'));
+    else line = h('div', { class: 'note info' }, ic('smartphone'), h('div', null, 'Connect your phone with a USB cable (see ', link('Connect phone', 'connect'), ').'));
+    const live = h('div', { class: 'card' }, h('h3', null, ic('mic'), 'Phone microphone', ph && !ph.muted ? h('span', { class: 'chip bad', style: { marginLeft: 'auto' } }, '● On') : null),
+      micMeter, line,
+      h('div', { class: 'btns', style: { marginTop: '10px' } },
+        ph ? h('button', { class: 'btn', onclick: () => cmd('stop') }, ic('mic-off'), 'Stop') : h('button', { class: 'btn primary', disabled: !M.capable, onclick: () => cmd('start') }, ic('mic'), 'Start phone microphone'),
+        ph ? h('button', { class: 'btn' + (ph.muted ? ' primary' : ''), onclick: () => cmd('mute') }, ic(ph.muted ? 'mic' : 'mic-off'), ph.muted ? 'Unmute' : 'Mute') : null));
+
+    const opts = h('div', { class: 'card' }, h('h3', null, ic('sliders-horizontal'), 'Sound'),
+      field('Loudness', range(0, 4, 0.1, set.gain, (v) => Math.round(v * 100) + '%', (v) => commit((c) => { c.mic.gain = v; }))),
+      toggle(set.clean, 'Clean up my voice', 'Removes background noise and echo and evens out the level. Good for calls. Turn it off for music or voice recording', (v) => setM({ clean: v })),
+      toggle(set.autoStart, 'Start when the phone connects', 'The microphone turns on by itself each time the deck opens on the phone', (v) => setM({ autoStart: v })));
+    return h('div', { class: 'cards' }, live, cable, opts);
   }
 
   // ---------- phone as webcam ----------
@@ -1700,7 +1764,7 @@
       U.state = s;
       if (external) { U.cfg = clone(s.config); afterExternal(); return; }
       renderNav();
-      camRefresh();
+      camRefresh(); micRefresh();
       const typing = document.activeElement && document.activeElement.type === 'password' && $('#panel').contains(document.activeElement);
       if (U.view === 'connect' && !typing) { if (!qrCache.url || !qrCache.url.includes(encodeURIComponent(U.cfg.token))) loadQr(); else renderPanel(); }
     });
@@ -1712,6 +1776,8 @@
     pd.on('cam:frame', (url) => { camImg.src = url; });
     // No preview frames while the window is hidden in the tray.
     document.addEventListener('visibilitychange', () => { if (U.view === 'camera') pd.camPreview(document.visibilityState === 'visible'); });
+    pd.on('mic', (m) => { U.state.mic = m; micRefresh(); });
+    pd.on('mic:level', micLevel);
     pd.on('camera', (c) => { U.state.camera = c; camRefresh(); });
     pd.on('obs', (o) => {
       U.state.obs = o;

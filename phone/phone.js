@@ -75,7 +75,7 @@
       retry = 0;
       ws.send(JSON.stringify({
         t: 'hello', role: PREVIEW ? 'preview' : 'phone', token: localStorage.getItem('pd_token') || '',
-        info: { w: screen.width, h: screen.height, dpr: devicePixelRatio, ua: navigator.userAgent, standalone: matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches, camera: camSupported(), visible: document.visibilityState === 'visible', fs: !!document.fullscreenElement },
+        info: { w: screen.width, h: screen.height, dpr: devicePixelRatio, ua: navigator.userAgent, standalone: matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches, camera: camSupported(), mic: micSupported(), visible: document.visibilityState === 'visible', fs: !!document.fullscreenElement },
       }));
     };
     ws.onmessage = (e) => {
@@ -84,7 +84,7 @@
       switch (m.t) {
         case 'auth':
           if (!m.ok) { S.authFailed = true; showOverlay('auth'); }
-          else { S.authFailed = false; S.connected = true; S.via = m.via; clearTimeout(S.lostTimer); pcAsleep(false); hideOverlay(); sendSubs(); updateHud(); if (cam.on) { cam.keyNext = true; camReport(); } }
+          else { S.authFailed = false; S.connected = true; S.via = m.via; clearTimeout(S.lostTimer); pcAsleep(false); hideOverlay(); sendSubs(); updateHud(); if (cam.on) { cam.keyNext = true; camReport(); } if (mic.on) micReport(); }
           break;
         case 'config': onConfig(m.data); break;
         case 'hw': onHw(m.data); break;
@@ -100,6 +100,8 @@
         case 'fg': onForeground(m.exe); break;
         case 'stopsounds': stopPhoneSounds(); break;
         case 'cam': if (m.on) camStart(m.opts); else camStop(false); break;
+        case 'mic': if (m.on) micStart(m.clean); else micStop(false); break;
+        case 'mic:mute': micMute(); break;
         case 'cam:key': cam.keyNext = true; break;
         case 'cam:use': camUse(m); break;
         case 'cam:cmd': camAction(m.cmd, m.value); break;
@@ -477,6 +479,7 @@
     if (LIVE_TILES[a.type]) { liveTap(b, a); updateLive(t); flip(); return true; }
     if (a.type === 'sound' && a.on === 'phone') { playPhoneSound(a); flip(); return true; }
     if (a.type === 'camera') { camAction(a.cmd || 'toggle'); flip(); return true; }
+    if (a.type === 'phonemic') { micAction(a.cmd || 'toggle'); flip(); return true; }
     return false;
   }
 
@@ -529,6 +532,7 @@
     if (a.type === 'media' && a.cmd === 'micmute') return { on: !!(S.vol && S.vol.mic), live: true };
     if (a.type === 'scene') { const sc = S.scenes[a.sceneId] || {}; return { on: !!sc.active, running: !!sc.running }; }
     if (a.type === 'stopwatch' || a.type === 'timer') { const v = liveGet(a.type)[a._id]; return { on: !!(v && v.running) }; }
+    if (a.type === 'phonemic') return a.cmd === 'mute' ? { on: mic.on && mic.muted, live: true } : { on: mic.on, live: mic.on && !mic.muted };
     if (a.type === 'camera') return { on: cam.on, live: cam.on && cam.apps > 0 };
     return null;
   }
@@ -800,6 +804,94 @@
     const blob = new Blob([new Uint8Array(buf, 4)], { type: 'image/jpeg' });
     createImageBitmap(blob).then((bmp) => mirrorSink(bmp)).catch(() => {});
   }
+
+  // ---------- phone as PC microphone ----------
+  // 10 ms packets of PCM s16 mono 48k, binary type 7. Like the camera, Chrome only allows
+  // the microphone on secure pages, i.e. over USB (http://localhost).
+  const mic = { on: false, starting: false, muted: false, gen: 0, stream: null, ctx: null, sent: 0, dropped: 0 };
+  const MIC_TAP = `class T extends AudioWorkletProcessor {
+    constructor() { super(); this.b = new Int16Array(482); this.i = 2; }
+    process(inp) {
+      const x = inp[0] && inp[0][0]; if (!x) return true;
+      for (let k = 0; k < x.length; k++) {
+        const v = Math.max(-1, Math.min(1, x[k]));
+        this.b[this.i++] = v < 0 ? v * 32768 : v * 32767;
+        if (this.i === 482) { this.b[0] = 7; const c = this.b.buffer.slice(0); this.port.postMessage(c, [c]); this.i = 2; }
+      }
+      return true;
+    }
+  } registerProcessor('mic-tap', T);`;
+  function micSupported() { return !PREVIEW && window.isSecureContext && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && 'AudioWorkletNode' in window; }
+  function micReport(extra) { send({ t: 'mic:state', on: mic.on, muted: mic.muted, ...extra }); }
+  function micRelease() {
+    if (mic.stream) mic.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    if (mic.ctx) mic.ctx.close().catch(() => {});
+    mic.stream = null; mic.ctx = null;
+  }
+  async function micStart(clean, user) {
+    if (PREVIEW) return;
+    if (!micSupported()) {
+      const error = window.isSecureContext ? 'This browser can\'t share the microphone. Use Chrome.' : 'The microphone works when the phone is plugged in with USB';
+      toast(error, true, 'mic-off'); micReport({ error }); return;
+    }
+    const gen = ++mic.gen;
+    micRelease();
+    mic.starting = true;
+    if (clean == null) clean = !(S.config && S.config.mic && S.config.mic.clean === false);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: clean, noiseSuppression: clean, autoGainControl: clean } });
+      if (gen !== mic.gen) { stream.getTracks().forEach((t) => t.stop()); return; }
+      mic.stream = stream;
+      const ctx = mic.ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+      const url = URL.createObjectURL(new Blob([MIC_TAP], { type: 'text/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      if (gen !== mic.gen) return;
+      const tap = new AudioWorkletNode(ctx, 'mic-tap', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+      tap.port.onmessage = (e) => {
+        const ws = S.ws;
+        if (gen !== mic.gen || !S.connected || !ws || ws.readyState !== 1) return;
+        if (ws.bufferedAmount > 1500000) { mic.dropped++; return; }
+        ws.send(e.data); mic.sent++;
+      };
+      ctx.createMediaStreamSource(stream).connect(tap);
+      tap.connect(ctx.destination); // the tap outputs silence; this only keeps it running
+      ctx.resume();
+      const track = stream.getAudioTracks()[0];
+      track.enabled = !mic.muted;
+      track.onended = () => { if (gen === mic.gen) micStop(false, 'The microphone was closed'); };
+      mic.on = true;
+      micReport({ user: !!user });
+      requestWake();
+    } catch (e) {
+      if (gen !== mic.gen) return;
+      const error = e && e.name === 'NotAllowedError' ? 'Microphone permission was refused. Allow the microphone for this page in Chrome\u2019s site settings.'
+        : e && e.name === 'NotReadableError' ? 'Another app is using the phone microphone' : (e && e.message) || 'Could not open the microphone';
+      micStop(false, error);
+      toast(error, true, 'mic-off');
+    } finally { if (gen === mic.gen) mic.starting = false; updateHud(); refreshStates(); }
+  }
+  function micStop(user, error) {
+    mic.gen++;
+    micRelease();
+    mic.on = false; mic.starting = false; mic.muted = false;
+    micReport({ user: !!user, error: error || '' });
+    updateHud(); refreshStates();
+  }
+  function micMute() {
+    if (!mic.on) return;
+    mic.muted = !mic.muted;
+    mic.stream.getAudioTracks()[0].enabled = !mic.muted;
+    micReport(); updateHud(); refreshStates();
+    toast(mic.muted ? 'Microphone muted' : 'Microphone on', false, mic.muted ? 'mic-off' : 'mic');
+  }
+  function micAction(cmd) {
+    if (cmd === 'toggle') cmd = mic.on || mic.starting ? 'stop' : 'start';
+    if (cmd === 'start') { if (!mic.on && !mic.starting) micStart(null, true); }
+    else if (cmd === 'stop') micStop(true);
+    else if (cmd === 'mute') mic.on ? micMute() : toast('The phone microphone is off', true, 'mic-off');
+  }
+  window.pdMic = () => ({ on: mic.on, muted: mic.muted, sent: mic.sent, dropped: mic.dropped, ctx: mic.ctx && mic.ctx.state, rate: mic.ctx && mic.ctx.sampleRate, set: mic.stream && mic.stream.getAudioTracks()[0].getSettings() });
 
   // ---------- phone as webcam ----------
   // The PC's "PhoneDeck Camera" shows this phone's camera. Frames are encoded here with the
@@ -1265,6 +1357,7 @@
       S.locked && R && R.enabled ? h('span', { class: 'pill' }, ic('lock'), 'Locked') : null,
       S.speakerOn ? h('button', { class: 'pill', 'data-spk': '', onclick: () => (sp.ctx ? stopSpeaker() : startSpeaker()) }, ic(sp.ctx ? 'volume-2' : 'volume-x'), sp.ctx ? 'Speaker' : 'Tap to resume') : null,
       !PREVIEW && S.connected && S.via === 'wifi' ? h('span', { class: 'pill', title: 'Wi-Fi' }, ic('wifi')) : null,
+      mic.on ? h('button', { class: 'pill' + (mic.muted ? '' : ' camon'), onclick: micMute }, ic(mic.muted ? 'mic-off' : 'mic'), mic.muted ? 'Mic muted' : 'Mic on') : null,
       (cam.on || cam.starting) && !cam.view ? h('button', { class: 'pill camon', onclick: () => { cam.view = true; camShow(); } }, ic('video'), 'Camera on') : null,
     ].filter(Boolean));
   }
@@ -1330,6 +1423,7 @@
   // covers Wi-Fi phones and the PC vanishing without warning.
   function pcAsleep(on) {
     if (PREVIEW) return;
+    if (on && (mic.on || mic.starting)) micStop(false); // nobody is listening: let go of the microphone
     const sl = S.config && S.config.adb && S.config.adb.sleepWithPc === false ? false : on;
     if (!!S.asleep === sl) return;
     S.asleep = sl;

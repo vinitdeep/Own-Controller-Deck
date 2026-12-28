@@ -59,6 +59,8 @@ function defaults() {
     mirror: { sourceId: '', fps: 15, quality: 0.7, maxWidth: 1280 },
     // Phone as webcam: the "PhoneDeck Camera" device. facing user = selfie camera.
     camera: { enabled: true, autoStart: true, facing: 'user', quality: 'hd', fps: 30, fit: 'contain', mirror: false },
+    // Phone as microphone: played into a virtual audio cable. output '' = find the cable by itself.
+    mic: { autoStart: false, clean: true, gain: 1, output: '' },
     scenes: [],
   };
 }
